@@ -43,6 +43,7 @@ def build_services(settings: Settings, http: httpx.Client | None = None) -> Serv
         use_pkce=settings.meli_use_pkce,
         refresh_margin=timedelta(seconds=settings.token_refresh_margin_seconds),
         state_ttl=timedelta(seconds=settings.oauth_state_ttl_seconds),
+        lock_path=settings.token_lock_path,
     )
     meli = MeliClient(
         http,

@@ -1,16 +1,26 @@
 """Persistencia y renovación de tokens.
 
 El refresh_token de ML es de un solo uso, así que:
-- la renovación se hace bajo un lock (nunca dos renovaciones a la vez);
+- la renovación se hace bajo un lock entre hilos y entre procesos (cada comando del CLI
+  y `meli serve` son procesos distintos), así que nunca hay dos renovaciones a la vez;
 - el token nuevo se persiste en la misma operación en que se recibe;
-- si otra renovación ya ocurrió, se reutiliza su resultado en lugar de volver a renovar.
+- si otra renovación ya ocurrió, se reutiliza su resultado en lugar de volver a renovar;
+- si ML rechaza el refresh_token pero en la base ya hay uno más nuevo (lo renovó otro
+  proceso fuera del lock, p. ej. en otra máquina), se usa ese en vez de pedir re-login.
 """
 
 import logging
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows: solo queda el lock entre hilos.
+    fcntl = None
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -31,6 +41,8 @@ class TokenStore:
 
     def save(self, tokens: TokenSet) -> None:
         with self._sessions.begin() as session:
+            # El sistema opera con un solo vendedor: si se vinculó otra cuenta, se borra la anterior.
+            session.execute(delete(OAuthToken).where(OAuthToken.user_id != tokens.user_id))
             row = session.get(OAuthToken, tokens.user_id) or OAuthToken(user_id=tokens.user_id)
             row.access_token_enc = self._cipher.encrypt(tokens.access_token)
             row.refresh_token_enc = self._cipher.encrypt(tokens.refresh_token)
@@ -57,9 +69,11 @@ class TokenStore:
         with self._sessions.begin() as session:
             session.execute(delete(OAuthToken))
 
-    def create_state(self, code_verifier: str | None, now: datetime) -> str:
+    def create_state(self, code_verifier: str | None, ttl: timedelta, now: datetime) -> str:
         state = secrets.token_urlsafe(32)
         with self._sessions.begin() as session:
+            # Los states abandonados se purgan acá para que la tabla no crezca sin límite.
+            session.execute(delete(OAuthState).where(OAuthState.created_at < now - ttl))
             session.add(
                 OAuthState(
                     state=state,
@@ -92,6 +106,7 @@ class TokenManager:
         refresh_margin: timedelta,
         state_ttl: timedelta,
         clock: Callable[[], datetime] = utcnow,
+        lock_path: Path | None = None,
     ):
         self._store = store
         self._oauth = oauth
@@ -100,10 +115,11 @@ class TokenManager:
         self._state_ttl = state_ttl
         self._clock = clock
         self._lock = threading.Lock()
+        self._lock_path = lock_path
 
     def start_authorization(self) -> str:
         verifier, challenge = generate_pkce_pair() if self._use_pkce else (None, None)
-        state = self._store.create_state(verifier, self._clock())
+        state = self._store.create_state(verifier, self._state_ttl, self._clock())
         return self._oauth.authorization_url(state, challenge)
 
     def complete_authorization(self, code: str, state: str | None) -> TokenSet:
@@ -126,8 +142,8 @@ class TokenManager:
         return self.force_refresh(stale_access_token=tokens.access_token)
 
     def force_refresh(self, stale_access_token: str | None = None) -> str:
-        """Renueva el token. Si `stale_access_token` ya fue reemplazado por otro hilo, no renueva de nuevo."""
-        with self._lock:
+        """Renueva el token. Si `stale_access_token` ya fue reemplazado por otro hilo o proceso, no renueva de nuevo."""
+        with self._lock, self._process_lock():
             tokens = self._store.load()
             if tokens is None:
                 raise ReauthorizationRequired("No hay cuenta vinculada. Corré `meli auth login`.")
@@ -141,6 +157,10 @@ class TokenManager:
             try:
                 new_tokens = self._oauth.refresh(tokens.refresh_token, self._clock())
             except InvalidGrantError as exc:
+                latest = self._store.load()
+                if latest is not None and latest.refresh_token != tokens.refresh_token:
+                    log.info("access_token_refreshed_elsewhere", extra={"user_id": latest.user_id})
+                    return latest.access_token
                 log.error("refresh_token_invalid", extra={"user_id": tokens.user_id})
                 raise ReauthorizationRequired(
                     "El refresh_token ya no es válido (venció, se revocó o cambió la contraseña). "
@@ -149,3 +169,16 @@ class TokenManager:
             self._store.save(new_tokens)
             log.info("access_token_refreshed", extra={"user_id": new_tokens.user_id})
             return new_tokens.access_token
+
+    @contextmanager
+    def _process_lock(self) -> Iterator[None]:
+        if self._lock_path is None or fcntl is None:
+            yield
+            return
+        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self._lock_path, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)

@@ -56,8 +56,10 @@ HTTPS), el login también funciona desde el navegador en `/auth/login`.
 
 - Los secretos se leen de variables de entorno. `.env` está en `.gitignore`.
 - `access_token` y `refresh_token` se guardan **cifrados** (Fernet) en la base.
-- El `refresh_token` es de un solo uso. La renovación corre bajo un lock y nunca
-  se reintenta a ciegas, para no quemar un token ya consumido.
+- El `refresh_token` es de un solo uso. La renovación corre bajo un lock de archivo
+  (`TOKEN_LOCK_PATH`, compartido por todos los procesos de la máquina) y nunca se
+  reintenta a ciegas, para no quemar un token ya consumido. Si ML rechaza el token
+  pero otro proceso ya lo renovó, se usa el token nuevo de la base.
 - Los logs son JSON y se redactan tokens, secretos y contraseñas.
 
 ## Tests

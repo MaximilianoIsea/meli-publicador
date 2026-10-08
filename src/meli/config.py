@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     http_rate_limit_per_second: float = 5.0
     token_refresh_margin_seconds: int = 300
     oauth_state_ttl_seconds: int = 600
+    token_lock_path: Path = Path("data/meli.token.lock")
 
     auto_publish: bool = False
     price_auto_update: bool = False

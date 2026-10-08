@@ -1,3 +1,4 @@
+import fcntl
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -5,7 +6,9 @@ import httpx
 import pytest
 
 from conftest import token_response
+from meli.db.models import OAuthState, OAuthToken
 from meli.errors import InvalidStateError, OAuthError, ReauthorizationRequired
+from meli.meli_api.oauth import TokenSet
 from meli.meli_api.oauth import parse_callback_url, pkce_challenge
 
 
@@ -93,6 +96,43 @@ def test_invalid_grant_requires_reauthorization(tokens, linked, mock_api):
     )
     with pytest.raises(ReauthorizationRequired):
         tokens.force_refresh()
+
+
+def test_invalid_grant_uses_token_renewed_by_another_process(tokens, linked, store, clock, mock_api):
+    def other_process_wins(request):
+        # Otro proceso renovó con el mismo refresh_token y guardó el resultado antes que nosotros
+        store.save(
+            TokenSet("APP_USR-other", "TG-other", clock.now + timedelta(hours=6), 999, "offline_access read write")
+        )
+        return httpx.Response(400, json={"error": "invalid_grant", "status": 400, "cause": []})
+
+    mock_api.post("/oauth/token").mock(side_effect=other_process_wins)
+    assert tokens.force_refresh() == "APP_USR-other"
+
+
+def test_refresh_holds_a_lock_shared_across_processes(tokens, tmp_path):
+    with tokens._process_lock(), open(tmp_path / "token.lock", "a") as other:
+        # Un descriptor independiente (como el de otro proceso) no puede tomar el lock
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(tmp_path / "token.lock", "a") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_expired_states_are_purged_on_new_login(tokens, store, clock):
+    tokens.start_authorization()
+    clock.advance(minutes=11)
+    tokens.start_authorization()
+    with store._sessions() as session:
+        assert session.query(OAuthState).count() == 1
+
+
+def test_linking_another_account_removes_the_previous_one(store, linked, clock):
+    store.save(TokenSet("APP_USR-b", "TG-b", clock.now + timedelta(hours=6), 111, "offline_access read write"))
+    store.save(TokenSet("APP_USR-b2", "TG-b2", clock.now + timedelta(hours=6), 111, "offline_access read write"))
+    assert store.load().user_id == 111
+    with store._sessions() as session:
+        assert [row.user_id for row in session.query(OAuthToken)] == [111]
 
 
 def test_no_tokens_requires_authorization(tokens):

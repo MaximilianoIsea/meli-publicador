@@ -63,7 +63,7 @@ def http(mock_api):
 
 
 @pytest.fixture
-def tokens(settings, store, http, clock) -> TokenManager:
+def tokens(settings, store, http, clock, tmp_path) -> TokenManager:
     return TokenManager(
         store,
         OAuthClient(settings, http),
@@ -71,6 +71,7 @@ def tokens(settings, store, http, clock) -> TokenManager:
         refresh_margin=timedelta(minutes=5),
         state_ttl=timedelta(minutes=10),
         clock=clock,
+        lock_path=tmp_path / "token.lock",
     )
 
 
