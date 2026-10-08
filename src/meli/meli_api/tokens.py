@@ -1,0 +1,151 @@
+"""Persistencia y renovación de tokens.
+
+El refresh_token de ML es de un solo uso, así que:
+- la renovación se hace bajo un lock (nunca dos renovaciones a la vez);
+- el token nuevo se persiste en la misma operación en que se recibe;
+- si otra renovación ya ocurrió, se reutiliza su resultado en lugar de volver a renovar.
+"""
+
+import logging
+import secrets
+import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from meli.db.models import OAuthState, OAuthToken, utcnow
+from meli.db.session import as_utc
+from meli.errors import InvalidGrantError, InvalidStateError, ReauthorizationRequired
+from meli.meli_api.crypto import TokenCipher
+from meli.meli_api.oauth import OAuthClient, TokenSet, generate_pkce_pair
+
+log = logging.getLogger(__name__)
+
+
+class TokenStore:
+    def __init__(self, session_factory: sessionmaker[Session], cipher: TokenCipher):
+        self._sessions = session_factory
+        self._cipher = cipher
+
+    def save(self, tokens: TokenSet) -> None:
+        with self._sessions.begin() as session:
+            row = session.get(OAuthToken, tokens.user_id) or OAuthToken(user_id=tokens.user_id)
+            row.access_token_enc = self._cipher.encrypt(tokens.access_token)
+            row.refresh_token_enc = self._cipher.encrypt(tokens.refresh_token)
+            row.scope = tokens.scope
+            row.expires_at = tokens.expires_at
+            row.updated_at = utcnow()
+            session.add(row)
+
+    def load(self) -> TokenSet | None:
+        """Devuelve los tokens de la cuenta vinculada (el sistema opera con un solo vendedor)."""
+        with self._sessions() as session:
+            row = session.scalars(select(OAuthToken).order_by(OAuthToken.updated_at.desc())).first()
+            if row is None:
+                return None
+            return TokenSet(
+                access_token=self._cipher.decrypt(row.access_token_enc),
+                refresh_token=self._cipher.decrypt(row.refresh_token_enc),
+                expires_at=as_utc(row.expires_at),
+                user_id=row.user_id,
+                scope=row.scope,
+            )
+
+    def delete_all(self) -> None:
+        with self._sessions.begin() as session:
+            session.execute(delete(OAuthToken))
+
+    def create_state(self, code_verifier: str | None, now: datetime) -> str:
+        state = secrets.token_urlsafe(32)
+        with self._sessions.begin() as session:
+            session.add(
+                OAuthState(
+                    state=state,
+                    created_at=now,
+                    code_verifier_enc=self._cipher.encrypt(code_verifier) if code_verifier else None,
+                )
+            )
+        return state
+
+    def consume_state(self, state: str, ttl: timedelta, now: datetime) -> str | None:
+        """Valida y elimina el state (uso único). Devuelve el code_verifier asociado."""
+        with self._sessions.begin() as session:
+            row = session.get(OAuthState, state)
+            if row is None:
+                raise InvalidStateError("State desconocido: iniciá de nuevo con `meli auth login`.")
+            session.delete(row)
+            created_at, verifier_enc = as_utc(row.created_at), row.code_verifier_enc
+        if now - created_at > ttl:
+            raise InvalidStateError("La autorización venció: iniciá de nuevo con `meli auth login`.")
+        return self._cipher.decrypt(verifier_enc) if verifier_enc else None
+
+
+class TokenManager:
+    def __init__(
+        self,
+        store: TokenStore,
+        oauth: OAuthClient,
+        *,
+        use_pkce: bool,
+        refresh_margin: timedelta,
+        state_ttl: timedelta,
+        clock: Callable[[], datetime] = utcnow,
+    ):
+        self._store = store
+        self._oauth = oauth
+        self._use_pkce = use_pkce
+        self._margin = refresh_margin
+        self._state_ttl = state_ttl
+        self._clock = clock
+        self._lock = threading.Lock()
+
+    def start_authorization(self) -> str:
+        verifier, challenge = generate_pkce_pair() if self._use_pkce else (None, None)
+        state = self._store.create_state(verifier, self._clock())
+        return self._oauth.authorization_url(state, challenge)
+
+    def complete_authorization(self, code: str, state: str | None) -> TokenSet:
+        if not state:
+            raise InvalidStateError("Falta el parámetro state en la redirección.")
+        verifier = self._store.consume_state(state, self._state_ttl, self._clock())
+        tokens = self._oauth.exchange_code(code, verifier, self._clock())
+        self._store.save(tokens)
+        return tokens
+
+    def current(self) -> TokenSet | None:
+        return self._store.load()
+
+    def get_access_token(self) -> str:
+        tokens = self._store.load()
+        if tokens is None:
+            raise ReauthorizationRequired("No hay cuenta vinculada. Corré `meli auth login`.")
+        if tokens.expires_at - self._margin > self._clock():
+            return tokens.access_token
+        return self.force_refresh(stale_access_token=tokens.access_token)
+
+    def force_refresh(self, stale_access_token: str | None = None) -> str:
+        """Renueva el token. Si `stale_access_token` ya fue reemplazado por otro hilo, no renueva de nuevo."""
+        with self._lock:
+            tokens = self._store.load()
+            if tokens is None:
+                raise ReauthorizationRequired("No hay cuenta vinculada. Corré `meli auth login`.")
+            already_refreshed = (
+                stale_access_token is not None
+                and tokens.access_token != stale_access_token
+                and tokens.expires_at - self._margin > self._clock()
+            )
+            if already_refreshed:
+                return tokens.access_token
+            try:
+                new_tokens = self._oauth.refresh(tokens.refresh_token, self._clock())
+            except InvalidGrantError as exc:
+                log.error("refresh_token_invalid", extra={"user_id": tokens.user_id})
+                raise ReauthorizationRequired(
+                    "El refresh_token ya no es válido (venció, se revocó o cambió la contraseña). "
+                    "Corré `meli auth login`."
+                ) from exc
+            self._store.save(new_tokens)
+            log.info("access_token_refreshed", extra={"user_id": new_tokens.user_id})
+            return new_tokens.access_token

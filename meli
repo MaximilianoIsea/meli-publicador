@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Atajo: ./meli <comando>   (ejemplo: ./meli setup, ./meli whoami)
+cd "$(dirname "$0")"
+if [ ! -x .venv/bin/meli ]; then
+  echo "Primero instalá con: ./instalar.sh"
+  exit 1
+fi
+exec .venv/bin/meli "$@"
