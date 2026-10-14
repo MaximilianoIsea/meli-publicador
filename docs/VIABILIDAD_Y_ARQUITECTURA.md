@@ -97,7 +97,7 @@ alucinaciones en decisiones críticas y facilita los tests.
 
 | Componente | Tipo | Responsabilidad |
 |---|---|---|
-| **Orchestrator** | Máquina de estados (código) | Avanza cada producto por estados: `nuevo → analizado → investigado → con_precio → borrador → aprobado → publicado`. Reintentos, idempotencia |
+| **Orchestrator** | Máquina de estados (código) | Avanza cada producto por estados. Hoy: `pendiente_analisis → analizado / requiere_revision` (más `error_analisis`, `sin_imagenes`, `duplicado`, `carpeta_no_encontrada`). Después: `investigado → con_precio → borrador → aprobado → publicado`. Reintentos, idempotencia |
 | **Vision Agent** | LLM multimodal (Claude) + política de estado (código) | Fotos → JSON estructurado con confianza por atributo y evaluación del estado (nuevo/usado/reacondicionado, estado estético, defectos). Nunca rellena lo que no ve. La decisión final de condición y de revisión humana es código determinístico |
 | **Grouping Agent** | LLM multimodal (Claude) + código | Separa fotos sueltas por producto. El nombre de carpeta, la validación de que cada foto quede en un solo grupo y el movimiento de archivos son código |
 | **Research Agent** | LLM + búsqueda web + catálogo ML | Une "Product Research" y "Market Research": confirma modelo exacto, specs y precios con fuente y URL. Así se evita duplicar búsquedas |
@@ -107,6 +107,9 @@ alucinaciones en decisiones críticas y facilita los tests.
 | **Image Processor** | Código (Pillow, opcional rembg) | Recorte, centrado, fondo blanco y redimensionado. Nada que oculte defectos |
 | **Monitor** | Código + LLM opcional | Polling de estado, visitas, preguntas y referencias de precio. Propone cambios dentro de límites |
 | **Review UI** | FastAPI + HTML | Preview con [Aprobar y publicar] [Editar] [Rechazar] |
+
+La especificación completa de cada agente (prompt exacto, esquema de salida, reglas en
+código y tests) está en [AGENTES.md](AGENTES.md).
 
 ### Stack (MVP)
 
@@ -121,28 +124,36 @@ alucinaciones en decisiones críticas y facilita los tests.
 
 ```
 meli-publicador/
+├── instalar.sh                 # instalación en un paso
+├── meli                        # atajo: ./meli <comando>
 ├── pyproject.toml
 ├── .env.example                # nunca se versiona el .env real
-├── docs/
-├── productos/                  # carpeta vigilada: una subcarpeta por producto
-├── data/                       # SQLite, caché (ignorado por git)
+├── docs/                       # viabilidad, AGENTES.md, PROMPT_GENERICO.md
+├── productos/                  # carpeta vigilada (ignorada por git)
+│   ├── <producto>/             # una subcarpeta por producto (+ info.txt opcional)
+│   ├── _revisar/               # fotos que el agrupador no supo ubicar
+│   └── _historial_organizar.txt
+├── data/                       # SQLite (ignorado por git)
 ├── src/meli/
 │   ├── config.py               # settings desde variables de entorno
 │   ├── logging_setup.py        # logs JSON con redacción de secretos
 │   ├── errors.py
 │   ├── services.py             # wiring de dependencias
-│   ├── cli.py                  # comandos `meli ...`
+│   ├── cli.py                  # setup, auth, whoami, serve
+│   ├── cli_products.py         # organize, process, scan, analyze, products, show
+│   ├── prompts.py              # preguntas sí/no en español
+│   ├── setup_env.py            # lectura/escritura del .env para el asistente
 │   ├── db/                     # modelos SQLAlchemy y sesión
 │   ├── meli_api/               # Gateway: oauth, tokens, cliente HTTP, rate limit
-│   ├── web/                    # FastAPI: callback OAuth, preview, dashboard
-│   ├── ingest/                 # (F2) escaneo de carpetas, registro, hashes
-│   ├── agents/                 # (F3-F4) vision, research, listing (LLM)
+│   ├── web/                    # FastAPI: callback OAuth (luego preview y dashboard)
+│   ├── ingest/                 # (F2) escaneo, calidad de fotos, info.txt, nombres, organizador
+│   ├── agents/                 # (F2) llamada común a Claude, Vision, Grouping, política de estado
+│   ├── orchestrator/           # (F2) análisis de pendientes; luego máquina de estados y scheduler
 │   ├── pricing/                # (F4) motor de precios, tipo de cambio
 │   ├── listing/                # (F5) mapeo de atributos, payload, validación
 │   ├── images/                 # (F5) procesamiento de fotos propias
-│   ├── orchestrator/           # (F6-F7) máquina de estados y scheduler
 │   └── monitor/                # (F8-F9) seguimiento y ajustes
-└── tests/
+└── tests/                      # incluye test_docs.py: los prompts documentados = los del código
 ```
 
 ### Controles de seguridad ante errores costosos

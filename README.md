@@ -1,15 +1,20 @@
 # Meli Publicador
 
 Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpetas.
-Análisis de viabilidad y arquitectura: [docs/VIABILIDAD_Y_ARQUITECTURA.md](docs/VIABILIDAD_Y_ARQUITECTURA.md).
+
+| Documento | Para qué |
+|---|---|
+| [docs/VIABILIDAD_Y_ARQUITECTURA.md](docs/VIABILIDAD_Y_ARQUITECTURA.md) | Qué permite la API de Mercado Libre, arquitectura y estructura de carpetas |
+| [docs/AGENTES.md](docs/AGENTES.md) | Cada agente de IA: prompt exacto, qué devuelve y qué reglas deciden sobre su resultado |
+| [docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) | Prompt autosuficiente para recrear el proyecto y sus agentes desde cero |
 
 ## Estado
 
 | Fase | Estado |
 |---|---|
 | 1. OAuth con Mercado Libre + asistente de configuración | ✅ |
-| 2. Lectura de carpetas, análisis de imágenes y estado del artículo | ✅ |
-| 3. Identificación de producto | pendiente |
+| 2. Carpetas, orden de fotos sueltas, identificación por visión y estado del artículo | ✅ |
+| 3. Confirmación del producto contra el catálogo de Mercado Libre | pendiente |
 | 4. Investigación de specs y precios | pendiente |
 | 5. Preview de publicación | pendiente |
 | 6. Publicación por API | pendiente |
@@ -167,4 +172,7 @@ HTTPS), el login también funciona desde el navegador en `/auth/login`.
 
 ## Recrear el proyecto
 
-[docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) tiene un prompt listo para pegar en un agente de IA y reconstruir este sistema desde cero.
+[docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) tiene un prompt listo para pegar en un
+agente de IA y reconstruir este sistema desde cero, incluidos los agentes con sus prompts
+exactos. `tests/test_docs.py` verifica que los prompts documentados sean los mismos que usa
+el código: si cambiás uno, el test te avisa que actualices la documentación.
