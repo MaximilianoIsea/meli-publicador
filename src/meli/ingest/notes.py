@@ -19,6 +19,9 @@ _CONDITION_ALIASES = {
     "nueva": "new",
     "new": "new",
     "sellado": "new",
+    "caja abierta": "open_box",
+    "open box": "open_box",
+    "open_box": "open_box",
     "usado": "used",
     "usada": "used",
     "used": "used",
@@ -50,7 +53,7 @@ def parse_notes(text: str) -> dict:
         if norm_key in ("estado", "condicion", "condition"):
             condition = _CONDITION_ALIASES.get(_normalize(value))
             if condition is None:
-                raise NotesError(f"Estado '{value}' no reconocido en {NOTES_FILENAME}. Usá: nuevo, usado o reacondicionado.")
+                raise NotesError(f"Estado '{value}' no reconocido en {NOTES_FILENAME}. Usá: nuevo, caja abierta, usado o reacondicionado.")
             result["condition"] = condition
         elif norm_key in ("cantidad", "stock"):
             if not value.isdigit() or int(value) < 1:

@@ -49,6 +49,23 @@ def test_unknown_needs_review():
     assert d.condition is None and d.needs_review
 
 
+def test_unused_with_open_box_is_open_box():
+    d = policy.decide(assessment("open_box", 0.9, grade="sin_uso", packaging="abierto_completo"), declared=None)
+    assert d.condition == "open_box"
+    assert not d.needs_review
+
+
+def test_open_box_with_signs_of_use_needs_review():
+    d = policy.decide(assessment("open_box", 0.9, grade="muy_bueno", packaging="abierto_completo"), declared=None)
+    assert d.condition is None
+    assert "rastros de uso" in d.review_reasons[0]
+
+
+def test_unsealed_new_suggests_open_box():
+    d = policy.decide(assessment("new", 0.95, grade="sin_uso", packaging="abierto_completo"), declared=None)
+    assert "caja abierta" in d.review_reasons[0]
+
+
 # --- con declaración del vendedor -------------------------------------------
 def test_seller_declaration_wins_when_consistent():
     d = policy.decide(assessment("used", 0.9), declared="used")
@@ -66,6 +83,18 @@ def test_declared_new_but_photos_show_use_needs_review():
 def test_declared_new_with_visible_defects_needs_review():
     d = policy.decide(assessment("new", 0.9, defects=[("golpe en la esquina", "moderado")]), declared="new")
     assert any("golpe en la esquina" in r for r in d.review_reasons)
+
+
+def test_declared_new_with_open_box_suggests_open_box():
+    d = policy.decide(assessment("new", 0.9, grade="sin_uso", packaging="abierto_completo"), declared="new")
+    assert d.condition == "new"
+    assert any("caja abierta" in r for r in d.review_reasons)
+
+
+def test_declared_open_box_with_signs_of_use_needs_review():
+    d = policy.decide(assessment("used", 0.8, reasoning="rayones"), declared="open_box")
+    assert d.condition == "open_box"
+    assert "Declaraste 'caja abierta'" in d.review_reasons[0]
 
 
 def test_declared_refurbished_requires_90_day_warranty():

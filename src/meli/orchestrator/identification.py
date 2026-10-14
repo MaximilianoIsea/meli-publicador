@@ -1,0 +1,208 @@
+"""Fase 3: confirmar contra Mercado Libre lo que detectó el Vision Agent.
+
+1. Predice la categoría con el predictor oficial.
+2. Busca el producto en el catálogo (primero por código de barras, después por texto) y lo
+   compara con las fotos (`catalog.matcher`).
+3. Lee los requisitos de la categoría: estados admitidos, atributos obligatorios y
+   condicionales, y si exige publicar en catálogo.
+4. Une los atributos con su origen (catálogo, fotos, estado) y lista los obligatorios que faltan.
+"""
+
+import logging
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from meli.agents.condition import CONDITION_LABELS, identification_review_reasons
+from meli.agents.schemas import VisionResult
+from meli.catalog.client import CatalogClient
+from meli.catalog.matcher import EXACT, MatchResult, match
+from meli.catalog.requirements import build_requirements
+from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
+from meli.errors import MeliAPIError
+
+log = logging.getLogger(__name__)
+
+# Datos de las fotos -> atributo de Mercado Libre (solo correspondencias inequívocas)
+VISION_TO_MELI = {"brand": "BRAND", "model": "MODEL", "color": "COLOR", "barcode": "GTIN", "model_number": "ALPHANUMERIC_MODEL"}
+VARIANT_FIELDS = ("variant", "version", "capacity", "size", "color")
+CONDITION_TO_ITEM_CONDITION = {"new": "Nuevo", "open_box": "Caja abierta", "used": "Usado", "refurbished": "Reacondicionado"}
+
+
+@dataclass
+class IdentificationReport:
+    product_id: int
+    folder: str
+    status: str
+    message: str = ""
+
+
+def seen_attributes(result: VisionResult) -> dict[str, str | None]:
+    fields = ("brand", "model", "model_number", "color", "capacity", "size", "version", "variant", "barcode")
+    return {f: getattr(result, f).value for f in fields}
+
+
+def category_query(result: VisionResult) -> str:
+    parts = [result.product_type.value, result.brand.value, result.model.value]
+    return " ".join(p for p in parts if p)
+
+
+def catalog_query(result: VisionResult) -> str:
+    # La doc recomienda mandar todos los detalles de la ficha en q para afinar la búsqueda
+    parts = [result.brand.value, result.model.value, *(getattr(result, f).value for f in VARIANT_FIELDS)]
+    return " ".join(dict.fromkeys(p for p in parts if p))
+
+
+class ProductIdentifier:
+    def __init__(self, sessions: sessionmaker[Session], catalog: CatalogClient, *, min_attribute_confidence: float):
+        self._sessions = sessions
+        self._catalog = catalog
+        self._min_confidence = min_attribute_confidence
+
+    def pending_ids(self) -> list[int]:
+        """Productos analizados cuya versión actual (fingerprint) todavía no se identificó."""
+        with self._sessions() as session:
+            products = session.scalars(
+                select(Product)
+                .where(Product.status.in_([ProductStatus.ANALYZED, ProductStatus.NEEDS_REVIEW]))
+                .order_by(Product.id)
+            )
+            pending = []
+            for p in products:
+                analyzed = any(a.fingerprint == p.fingerprint for a in p.analyses)
+                identified = any(i.fingerprint == p.fingerprint for i in p.identifications)
+                if analyzed and not identified:
+                    pending.append(p.id)
+            return pending
+
+    def identify(self, product_id: int) -> IdentificationReport:
+        with self._sessions() as session:
+            product = session.get(Product, product_id)
+            analysis = session.scalars(
+                select(VisionAnalysis)
+                .where(VisionAnalysis.product_id == product_id, VisionAnalysis.fingerprint == product.fingerprint)
+                .order_by(VisionAnalysis.id.desc())
+            ).first()
+            if analysis is None:
+                return IdentificationReport(product_id, product.folder_path, product.status, "Primero hay que analizar las fotos.")
+            result = VisionResult.model_validate(analysis.result)
+            vision_reasons = identification_review_reasons(result, self._min_confidence) + list(
+                analysis.condition_decision.get("review_reasons", [])
+            )
+            fingerprint, condition, folder = product.fingerprint, product.condition, product.folder_path
+
+        try:
+            data = self._lookup(result, condition)
+        except MeliAPIError as exc:
+            message = f"Error consultando Mercado Libre ({exc.status_code}): {exc.message or exc.error}"
+            with self._sessions.begin() as session:
+                session.get(Product, product_id).last_error = message
+            log.warning("identification_failed", extra={"product_id": product_id, "status": exc.status_code})
+            return IdentificationReport(product_id, folder, ProductStatus.NEEDS_REVIEW, message)
+
+        with self._sessions.begin() as session:
+            product = session.get(Product, product_id)
+            session.add(CatalogIdentification(product_id=product_id, fingerprint=fingerprint, **data))
+            if product.fingerprint != fingerprint:
+                return IdentificationReport(product_id, folder, product.status, "La carpeta cambió durante la identificación.")
+            product.review_reasons = vision_reasons + data["review_reasons"]
+            product.last_error = None
+            product.status = ProductStatus.NEEDS_REVIEW if product.review_reasons else ProductStatus.IDENTIFIED
+            return IdentificationReport(product_id, folder, product.status)
+
+    # ------------------------------------------------------------------
+    def _lookup(self, result: VisionResult, condition: str | None) -> dict:
+        reasons: list[str] = []
+        seen = seen_attributes(result)
+
+        predictions = self._catalog.predict_category(category_query(result)) if category_query(result) else []
+        top = predictions[0] if predictions else None
+
+        candidates, by_gtin = [], False
+        if seen["barcode"]:
+            candidates = self._catalog.search_by_identifier(seen["barcode"])
+            by_gtin = bool(candidates)
+        query = catalog_query(result)
+        if not candidates and (seen["brand"] or seen["model"]):
+            candidates = self._catalog.search_by_text(query, domain_id=top["domain_id"] if top else None)
+        found: MatchResult = match(candidates, seen, by_gtin)
+        best = found.best
+        # La exigencia de catálogo se mira en todos los candidatos compatibles: si hay varios
+        # posibles no se elige ninguno como "best", pero la exigencia igual aplica
+        strategies = {c.listing_strategy for c in found.candidates if c.compatible and c.listing_strategy}
+        listing_strategy = best.listing_strategy if best else next(iter(sorted(strategies)), None)
+
+        data = {
+            "query": query or category_query(result),
+            "predictions": predictions,
+            "match_level": found.level,
+            "catalog_product_id": best.product_id if found.level == EXACT and best else None,
+            "catalog_product_name": best.name if best else None,
+            "listing_strategy": listing_strategy,
+            "candidates": [c.to_dict() for c in found.candidates[:5]],
+            "category_id": None, "category_name": None, "category_path": [], "domain_id": None,
+            "attributes": {}, "missing_required": [], "conditional_required": [],
+            "allowed_conditions": [], "max_title_length": None,
+        }
+        if found.level != EXACT:
+            reasons += found.reasons
+        if top is None:
+            reasons.append("No se pudo predecir la categoría de Mercado Libre: faltan datos del producto.")
+            data["review_reasons"] = reasons
+            return data
+
+        reqs = build_requirements(
+            self._catalog.category(top["category_id"]), self._catalog.category_attributes(top["category_id"]), condition
+        )
+        attributes = self._merge_attributes(result, condition, candidates, found, self._min_confidence)
+        data.update(
+            category_id=reqs.category_id,
+            category_name=reqs.category_name,
+            category_path=reqs.path,
+            domain_id=top.get("domain_id"),
+            attributes=attributes,
+            missing_required=[r for r in reqs.required if r["id"] not in attributes],
+            conditional_required=[r for r in reqs.conditional if r["id"] not in attributes],
+            allowed_conditions=reqs.allowed_conditions,
+            max_title_length=reqs.max_title_length,
+        )
+
+        if not reqs.listing_allowed:
+            reasons.append(f"La categoría '{reqs.category_name}' no permite publicar.")
+        if best and found.level == EXACT and best.domain_id and best.domain_id != top.get("domain_id"):
+            reasons.append(
+                f"El producto del catálogo es del dominio {best.domain_id}, distinto de la categoría sugerida "
+                f"({top.get('domain_id')}). Confirmá la categoría."
+            )
+        if "catalog_required" in strategies and found.level != EXACT:
+            reasons.append("Este producto se publica obligatoriamente en catálogo y no hay coincidencia exacta.")
+        if condition and reqs.allowed_conditions and condition not in reqs.allowed_conditions:
+            allowed = ", ".join(CONDITION_LABELS[c] for c in reqs.allowed_conditions)
+            reasons.append(
+                f"La categoría '{reqs.category_name}' no admite el estado '{CONDITION_LABELS[condition]}' "
+                f"(admite: {allowed})."
+            )
+        data["review_reasons"] = reasons
+        return data
+
+    @staticmethod
+    def _merge_attributes(
+        result: VisionResult, condition: str | None, candidates: list[dict], found: MatchResult, min_confidence: float
+    ) -> dict:
+        """Atributo -> {name, value, source}. Prioridad: catálogo (solo si es exacto) > fotos con confianza suficiente."""
+        merged: dict[str, dict] = {}
+        if found.level == EXACT and found.best:
+            product = next(c for c in candidates if c.get("id") == found.best.product_id)
+            for a in product.get("attributes") or []:
+                if a.get("value_name"):
+                    merged[a["id"]] = {"name": a.get("name", a["id"]), "value": a["value_name"], "source": "catálogo"}
+        for field, attr_id in VISION_TO_MELI.items():
+            detected = getattr(result, field)
+            if detected.value and detected.confidence >= min_confidence and attr_id not in merged:
+                merged[attr_id] = {"name": attr_id, "value": detected.value, "source": "fotos"}
+        if condition:
+            merged["ITEM_CONDITION"] = {
+                "name": "Condición del ítem", "value": CONDITION_TO_ITEM_CONDITION[condition], "source": "estado"
+            }
+        return merged

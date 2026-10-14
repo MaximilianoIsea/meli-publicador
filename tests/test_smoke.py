@@ -15,7 +15,7 @@ from helpers import make_photo
 
 pytestmark = pytest.mark.smoke
 
-COMMANDS = ["setup", "auth", "whoami", "organize", "process", "scan", "analyze", "products", "show", "serve"]
+COMMANDS = ["setup", "auth", "whoami", "organize", "process", "scan", "analyze", "identify", "products", "show", "serve"]
 
 
 @pytest.fixture

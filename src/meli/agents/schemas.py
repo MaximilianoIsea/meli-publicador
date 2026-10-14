@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Condition = Literal["new", "used", "refurbished", "unknown"]
+Condition = Literal["new", "open_box", "used", "refurbished", "unknown"]
 
 CosmeticGrade = Literal[
     "sin_uso",  # sin rastros de uso
@@ -29,7 +29,7 @@ class Detected(BaseModel):
 
 class ConditionSignal(BaseModel):
     description: str = Field(description="Ej.: 'film protector en la pantalla', 'desgaste en las esquinas'")
-    points_to: Literal["new", "used", "refurbished", "neutral"]
+    points_to: Literal["new", "open_box", "used", "refurbished", "neutral"]
     image_index: int = Field(description="Número de imagen (desde 1)")
 
 

@@ -19,9 +19,11 @@ from meli.meli_api.client import MeliClient, RateLimiter
 from meli.meli_api.crypto import TokenCipher
 from meli.meli_api.oauth import OAuthClient
 from meli.meli_api.tokens import TokenManager, TokenStore
+from meli.catalog.client import CatalogClient
 from meli.ingest.organizer import PhotoOrganizer
 from meli.ingest.scanner import FolderScanner
 from meli.orchestrator.analysis import ProductAnalyzer
+from meli.orchestrator.identification import ProductIdentifier
 
 
 @dataclass
@@ -124,4 +126,13 @@ def build_analyzer(
         policy,
         max_images=settings.vision_max_images,
         min_attribute_confidence=settings.min_attribute_confidence,
+    )
+
+
+def build_identifier(services: Services) -> ProductIdentifier:
+    """Requiere la cuenta de Mercado Libre vinculada: la búsqueda en el catálogo usa el token."""
+    return ProductIdentifier(
+        services.sessions,
+        CatalogClient(services.meli, services.settings.meli_site_id),
+        min_attribute_confidence=services.settings.min_attribute_confidence,
     )

@@ -20,7 +20,8 @@ el producto queda en **"Requiere revisión"**: nunca se adivina.
 |---|---|---|---|
 | Grouping Agent | ✅ Fase 2 | `src/meli/agents/grouping.py` | `normalize_grouping`, `ingest/naming.py`, `ingest/organizer.py` |
 | Vision Agent | ✅ Fase 2 | `src/meli/agents/vision.py` | `agents/condition.py` (`ConditionPolicy`, `identification_review_reasons`) |
-| Research Agent | Fase 3-4 | — | Pricing Engine (código puro) |
+| Catalog Matcher (sin LLM) | ✅ Fase 3 | `src/meli/catalog/matcher.py` | Todo es código: comparación estricta con el catálogo |
+| Research Agent | Fase 4 | — | Pricing Engine (código puro) |
 | Listing Agent | Fase 5 | — | Validación del payload contra la categoría |
 | Monitor | Fase 8-9 | — | Límites de precio y aprobación |
 
@@ -147,7 +148,7 @@ Escribí description y reasoning en español rioplatense, breve.
 
   | Campo | Valores |
   |---|---|
-  | `suggested` | `new` · `used` · `refurbished` · `unknown` |
+  | `suggested` | `new` · `open_box` · `used` · `refurbished` · `unknown` |
   | `confidence` | 0-1 |
   | `cosmetic_grade` | `sin_uso` · `como_nuevo` · `muy_bueno` · `bueno` · `aceptable` · `con_fallas` · `no_determinable` |
   | `packaging` | `sellado` · `abierto_completo` · `abierto_incompleto` · `sin_caja` · `no_visible` |
@@ -170,6 +171,7 @@ Reglas:
 
 Estado del artículo (condition):
 - "new": sin uso. Las señales fuertes son caja sellada de fábrica, film o precinto intactos, plásticos protectores sin retirar. Un producto que solo "se ve impecable" sin esas señales puede estar usado: en ese caso bajá la confianza y aclaralo.
+- "open_box" (caja abierta): sin uso, pero con el embalaje original abierto (precinto roto, film retirado) y sin señales de uso en el producto. Usalo en lugar de "new" cuando el producto se ve impecable pero la caja ya fue abierta.
 - "used": cualquier señal de uso (marcas, desgaste, suciedad, piezas reemplazadas, caja abierta con accesorios faltantes) o cuando el vendedor lo declara.
 - "refurbished": reparado o restaurado profesionalmente para la venta. No se puede confirmar solo por fotos; usalo únicamente si hay evidencia explícita (sello o etiqueta de reacondicionado).
 - "unknown": las fotos no alcanzan para decidir.
@@ -195,8 +197,10 @@ Si el vendedor declaró el estado en `info.txt`, **manda su declaración**, con 
 
 | Caso | Resultado |
 |---|---|
-| Declaró `nuevo` y las fotos sugieren `used` con confianza ≥ 0,6 | Revisión: "Declaraste nuevo pero las fotos muestran señales de uso" |
-| Declaró `nuevo` y hay defectos moderados o graves | Revisión |
+| Declaró `nuevo` o `caja abierta` y las fotos sugieren `used` con confianza ≥ 0,6 | Revisión: "Declaraste nuevo pero las fotos muestran señales de uso" |
+| Declaró `nuevo` o `caja abierta` y hay defectos moderados o graves | Revisión |
+| Declaró `nuevo` y la caja se ve abierta | Revisión: sugerir "caja abierta" |
+| Declaró `caja abierta` y las fotos muestran uso o defectos | Revisión |
 | Declaró `reacondicionado` | Requisito: garantía de 90 días o más |
 
 Si no declaró nada, **decide la evidencia de las fotos**:
@@ -205,6 +209,7 @@ Si no declaró nada, **decide la evidencia de las fotos**:
 |---|---|---|
 | `new` | `packaging == "sellado"` **y** confianza ≥ `CONDITION_NEW_MIN_CONFIDENCE` (0,85) | Revisión: pedir foto del precinto o confirmar en `info.txt` |
 | `used` | confianza ≥ `CONDITION_USED_MIN_CONFIDENCE` (0,6) | Revisión |
+| `open_box` (caja abierta) | `cosmetic_grade == "sin_uso"` **y** confianza ≥ 0,85 | Revisión |
 | `refurbished` | **Nunca** por fotos | Revisión: confirmarlo en `info.txt` |
 | `unknown` | — | Revisión |
 
@@ -226,13 +231,65 @@ queda pendiente con las fotos nuevas.
 
 ---
 
-## 3. Agentes pendientes (contrato previsto)
+## 3. Catalog Matcher: confirmar el producto en Mercado Libre (Fase 3, sin LLM)
 
-- **Research Agent (Fase 3-4):** con marca y modelo del Vision Agent busca el producto en el
+No es un agente de IA: es código, porque asociar un producto de catálogo equivocado genera
+reclamos y puede suspender la cuenta (doc "Publicar en catálogo"). Corre con `./meli identify`
+o dentro de `./meli process` y requiere la cuenta vinculada, porque `/products/search` usa el token.
+
+1. **Categoría:** `GET /sites/MLA/domain_discovery/search?q=<tipo marca modelo>&limit=3` (público).
+2. **Candidatos:** `GET /products/search?site_id=MLA&status=active&product_identifier=<EAN>`. Si
+   no hay EAN o no dio resultados, se busca con `q=<marca modelo variantes>&domain_id=<dominio predicho>`.
+3. **Comparación (`match`)**, con textos normalizados (minúsculas, sin tildes ni símbolos):
+   - **Descarta** al candidato si la marca no coincide, si el modelo (`MODEL` /
+     `ALPHANUMERIC_MODEL`) no es **igual** (no alcanza con que lo contenga: "iPhone 13" ≠
+     "iPhone 13 Pro") o si el color no coincide.
+   - **Puntaje:** código de barras +3, modelo +2, marca +1, cada variante confirmada +0,5.
+   - **Niveles:**
+     - `exacto`: un solo candidato identificado (por EAN, o marca + modelo), sin datos en contra y con todas las variantes vistas confirmadas;
+     - `probable`: falta verificar alguna variante;
+     - `ambiguo`: dos o más candidatos con menos de 0,5 puntos de diferencia;
+     - `sin_coincidencia`: ningún candidato compatible.
+   - Solo el nivel `exacto` guarda el `catalog_product_id`. Todos los demás van a revisión con
+     los candidatos a la vista.
+4. **Requisitos de la categoría (`build_requirements`),** leídos de `/categories/{id}` y
+   `/categories/{id}/attributes`:
+   - **Estados admitidos:** valores de `ITEM_CONDITION`, entre los que está "Caja abierta",
+     que no figura en la doc pero sí en la API. Si la categoría no tiene `ITEM_CONDITION`, se
+     usa `settings.item_conditions`.
+   - **Obligatorios:** `required`, y `new_required` si el ítem es nuevo.
+   - **Condicionales:** `conditional_required`, que se validan al publicar con
+     `POST /categories/{id}/attributes/conditional`.
+   - **Se omiten:** `read_only`, `fixed`, `inferred` y los ocultos para el estado (`new_hidden`,
+     `used_hidden`, `open_box_hidden`). Reacondicionado no usa `used_hidden`, porque `GRADING`
+     existe justamente para esos ítems.
+5. **Atributos con origen:** catálogo (solo si la coincidencia es exacta), después fotos (solo
+   con confianza ≥ 0,7) y `ITEM_CONDITION` desde el estado decidido.
+6. **Motivos de revisión:**
+   - la coincidencia no es exacta;
+   - la categoría no permite publicar;
+   - el dominio del catálogo es distinto del de la categoría predicha;
+   - `listing_strategy == "catalog_required"` en algún candidato compatible sin coincidencia exacta;
+   - el estado no está admitido por la categoría.
+
+   Se suman a los motivos del Vision Agent. Los obligatorios faltantes no son motivo de
+   revisión: se completan en la Fase 4.
+
+---
+
+## 4. Agentes pendientes (contrato previsto)
+
+- **Research Agent (Fase 4):** con marca y modelo del Vision Agent busca el producto en el
   catálogo de Mercado Libre (`/products/search` por texto o por EAN) y en la web (fabricante,
   tiendas argentinas y Amazon/eBay como respaldo). Devuelve las specs oficiales y precios con
   fuente, URL, moneda, fecha y tipo de cambio. Solo cuenta la misma variante exacta. El
   **Pricing Engine** (código) filtra valores atípicos y calcula mínimo, recomendado y máximo.
+- **Reconocer productos existentes (Fase 4):** el Grouping Agent recibe también las portadas y
+  la marca/modelo de los productos ya registrados, y puede asignar fotos nuevas a uno de ellos.
+  El código lo confirma con señales determinísticas: EAN, `catalog_product_id`, marca y modelo
+  normalizados, hash perceptual. Distingue más fotos del mismo artículo (se suman y se vuelve a
+  analizar), otra unidad nueva idéntica (más stock) y otra unidad usada (producto nuevo
+  vinculado). Siempre con confirmación. Ver `docs/ANALISIS_COMPETITIVO_FASE4.md`.
 - **Listing Agent (Fase 5):** redacta el título (o el `family_name` en el modelo User Products)
   y la descripción solo con datos verificados, e incluye los defectos que exige la política
   de estado. El payload y su validación contra los atributos de la categoría son código.

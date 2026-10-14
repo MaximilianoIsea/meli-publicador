@@ -5,16 +5,22 @@ la sugerencia alcanza o si hace falta que una persona confirme. Criterio: public
 usado como "nuevo" o esconder un defecto genera reclamos y daña la reputación, así que
 ante la duda se pide revisión.
 
-Mercado Libre admite, según la categoría, "Nuevo", "Usado" y "Reacondicionado"
-(atributo ITEM_CONDITION). Los valores exactos se consultan por categoría al armar la
-publicación (Fase 6); acá se trabaja con new / used / refurbished.
+Mercado Libre admite, según la categoría, "Nuevo", "Caja abierta", "Usado" y
+"Reacondicionado" (atributo ITEM_CONDITION). Qué valores acepta cada categoría se consulta
+en la Fase 3; acá se trabaja con new / open_box / used / refurbished.
 """
 
 from dataclasses import asdict, dataclass, field
 
 from meli.agents.schemas import ConditionAssessment, VisionResult
 
-CONDITION_LABELS = {"new": "Nuevo", "used": "Usado", "refurbished": "Reacondicionado", "unknown": "Sin determinar"}
+CONDITION_LABELS = {
+    "new": "Nuevo",
+    "open_box": "Caja abierta",
+    "used": "Usado",
+    "refurbished": "Reacondicionado",
+    "unknown": "Sin determinar",
+}
 
 GRADE_LABELS = {
     "sin_uso": "Sin uso",
@@ -33,7 +39,7 @@ _ATTRIBUTE_LABELS = {"product_type": "tipo de producto", "brand": "marca", "mode
 
 @dataclass
 class ConditionDecision:
-    condition: str | None  # new / used / refurbished, o None si falta confirmar
+    condition: str | None  # new / open_box / used / refurbished, o None si falta confirmar
     source: str  # "vendedor" o "fotos"
     cosmetic_grade: str
     review_reasons: list[str] = field(default_factory=list)
@@ -59,16 +65,21 @@ class ConditionPolicy:
 
         if declared:
             condition, source = declared, "vendedor"
-            if declared == "new":
+            if declared in ("new", "open_box"):
+                label = CONDITION_LABELS[declared].lower()
                 if assessment.suggested == "used" and assessment.confidence >= self.used_min_confidence:
                     reasons.append(
-                        "Declaraste 'nuevo' pero las fotos muestran señales de uso: "
-                        f"{assessment.reasoning}"
+                        f"Declaraste '{label}' pero las fotos muestran señales de uso: {assessment.reasoning}"
                     )
                 if serious:
                     reasons.append(
-                        "Declaraste 'nuevo' pero se ven defectos: "
+                        f"Declaraste '{label}' pero se ven defectos: "
                         + "; ".join(f"{d.description} (foto {d.image_index})" for d in serious)
+                    )
+                if declared == "new" and assessment.packaging in ("abierto_completo", "abierto_incompleto"):
+                    reasons.append(
+                        "Declaraste 'nuevo' pero la caja se ve abierta. Si nunca se usó, corresponde "
+                        "'caja abierta' (estado: caja abierta en info.txt)."
                     )
         else:
             source = "fotos"
@@ -85,12 +96,24 @@ class ConditionPolicy:
                 if assessment.packaging != "sellado":
                     reasons.append(
                         "Parece nuevo, pero no se ve la caja sellada. Si es nuevo, agregá una foto del "
-                        "precinto o confirmalo en info.txt (estado: nuevo)."
+                        "precinto o confirmalo en info.txt (estado: nuevo). Si nunca se usó pero la caja "
+                        "está abierta, corresponde 'caja abierta'."
                     )
                 elif confidence < self.new_min_confidence:
                     reasons.append(f"Parece nuevo, con confianza baja ({confidence:.0%}). Confirmalo en info.txt.")
                 else:
                     condition = "new"
+            elif suggested == "open_box":
+                if assessment.cosmetic_grade != "sin_uso":
+                    reasons.append(
+                        "Parece 'caja abierta', pero se ven rastros de uso. Confirmá el estado en info.txt."
+                    )
+                elif confidence < self.new_min_confidence:
+                    reasons.append(
+                        f"Parece 'caja abierta', con confianza baja ({confidence:.0%}). Confirmalo en info.txt."
+                    )
+                else:
+                    condition = "open_box"
             elif suggested == "used":
                 if confidence < self.used_min_confidence:
                     reasons.append(f"Parece usado, con confianza baja ({confidence:.0%}). Confirmalo en info.txt.")

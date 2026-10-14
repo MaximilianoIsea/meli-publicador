@@ -74,13 +74,13 @@ Quien lo use no es necesariamente programador. Por eso:
 | `./meli setup` | Credenciales de ML y Anthropic, clave de cifrado y vinculación OAuth |
 | `./meli process` | Ordena las fotos sueltas, escanea y analiza lo pendiente (`--si` no pide confirmación) |
 | `./meli organize [carpeta]` | Agrupa fotos sueltas, o una carpeta mezclada, en una subcarpeta por producto |
-| `./meli scan` / `./meli analyze [ids]` | Pasos sueltos (`--reintentar` incluye los que fallaron) |
+| `./meli scan` / `./meli analyze [ids]` / `./meli identify [ids]` | Pasos sueltos (`--reintentar` incluye los que fallaron) |
 | `./meli products` / `./meli show <id>` | Lista y detalle: fotos con avisos, datos con confianza, estado y motivos de revisión |
 
-Estados del producto: `pendiente_analisis`, `analizado`, `requiere_revision`,
+Estados del producto: `pendiente_analisis`, `analizado`, `identificado`, `requiere_revision`,
 `error_analisis`, `sin_imagenes`, `duplicado`, `carpeta_no_encontrada`.
 
-`info.txt` opcional por carpeta, una línea por dato (`estado: nuevo|usado|reacondicionado`,
+`info.txt` opcional por carpeta, una línea por dato (`estado: nuevo|caja abierta|usado|reacondicionado`,
 `cantidad: N`, `notas: ...`). Un valor inválido deja el producto en error con un mensaje
 que dice cómo corregirlo.
 
@@ -151,7 +151,7 @@ Entrada: hasta 10 fotos usables (primero las que no tienen avisos de calidad) y 
   `product_code` y `barcode`.
 - `accessories[]` y `features[]`.
 - `condition`:
-  - `suggested`: new / used / refurbished / unknown, con su `confidence`;
+  - `suggested`: new / open_box / used / refurbished / unknown, con su `confidence`;
   - `cosmetic_grade`: sin_uso / como_nuevo / muy_bueno / bueno / aceptable / con_fallas / no_determinable;
   - `packaging`: sellado / abierto_completo / abierto_incompleto / sin_caja / no_visible;
   - `signals[]`, `defects[]` (con gravedad leve, moderado o grave, e imagen) y `reasoning`.
@@ -170,6 +170,7 @@ Reglas:
 
 Estado del artículo (condition):
 - "new": sin uso. Las señales fuertes son caja sellada de fábrica, film o precinto intactos, plásticos protectores sin retirar. Un producto que solo "se ve impecable" sin esas señales puede estar usado: en ese caso bajá la confianza y aclaralo.
+- "open_box" (caja abierta): sin uso, pero con el embalaje original abierto (precinto roto, film retirado) y sin señales de uso en el producto. Usalo en lugar de "new" cuando el producto se ve impecable pero la caja ya fue abierta.
 - "used": cualquier señal de uso (marcas, desgaste, suciedad, piezas reemplazadas, caja abierta con accesorios faltantes) o cuando el vendedor lo declara.
 - "refurbished": reparado o restaurado profesionalmente para la venta. No se puede confirmar solo por fotos; usalo únicamente si hay evidencia explícita (sello o etiqueta de reacondicionado).
 - "unknown": las fotos no alcanzan para decidir.
@@ -179,11 +180,13 @@ Escribí reasoning, evidence y notes_for_reviewer en español rioplatense, breve
 ```
 
 Política de estado, en código:
-- **Con declaración del vendedor:** manda la declaración. Va a revisión si declara "nuevo" y
-  las fotos muestran uso (confianza ≥ 0,6) o hay defectos moderados o graves. "Reacondicionado"
+- **Con declaración del vendedor:** manda la declaración. Va a revisión si declara "nuevo" o
+  "caja abierta" y las fotos muestran uso (confianza ≥ 0,6) o hay defectos moderados o graves,
+  y también si declara "nuevo" con la caja abierta (se sugiere "caja abierta"). "Reacondicionado"
   agrega el requisito de 90 días o más de garantía.
 - **Sin declaración:**
   - `new` solo con `packaging == "sellado"` y confianza ≥ 0,85;
+  - `open_box` solo con `cosmetic_grade == "sin_uso"` y confianza ≥ 0,85;
   - `used` con confianza ≥ 0,6;
   - `refurbished` nunca por fotos;
   - `unknown` va a revisión.
@@ -193,9 +196,36 @@ Política de estado, en código:
   igual que `same_product_in_all_images == false` (sugerir `./meli organize <carpeta>`).
 - Si la carpeta cambió durante el análisis, el resultado se guarda pero no se aplica.
 
+### Catalog Matcher (Fase 3, código sin LLM)
+
+Confirma el producto en Mercado Libre:
+1. **Categoría:** `domain_discovery`.
+2. **Candidatos:** `/products/search`, primero por EAN (`product_identifier`) y si no por texto
+   con el dominio predicho.
+3. **Comparación estricta:**
+   - descarta si la marca, el modelo (igualdad, no contención: "iPhone 13" ≠ "iPhone 13 Pro")
+     o el color no coinciden;
+   - niveles `exacto` / `probable` / `ambiguo` / `sin_coincidencia`;
+   - solo `exacto` asocia el `catalog_product_id`.
+4. **Requisitos de la categoría** leídos de la API:
+   - estados admitidos según `ITEM_CONDITION`;
+   - obligatorios (`required` / `new_required`) y condicionales (`conditional_required`);
+   - se omiten `read_only` / `fixed` / `inferred` y los ocultos para el estado.
+5. **Atributos con origen** (catálogo > fotos con confianza ≥ 0,7 > estado).
+6. **Revisión** si no es exacto, si el estado no está admitido, si el dominio difiere o si el
+   producto exige catálogo (`listing_strategy: catalog_required`) sin coincidencia exacta.
+
 ### Agentes pendientes
 
-- **Research Agent:** catálogo de ML más búsqueda web, con fuente, URL, moneda y fecha por precio.
+- **Research Agent:** catálogo de ML más búsqueda web (herramienta `web_search` de Claude), con
+  fuente, URL, moneda y fecha por precio. Conversión a ARS con **dólar MEP**, guardando la fuente
+  y la cotización. Valuación de usados por estado, precio orientado a margen (costo opcional y
+  comisiones reales) y referencias de precios de ML después de publicar como una señal más.
+- **Reconocer productos existentes:** las fotos nuevas que corresponden a un producto ya
+  registrado se asignan a ese producto en lugar de crear uno nuevo. Las señales son EAN,
+  `catalog_product_id`, marca y modelo normalizados, y hash perceptual, más el contexto de los
+  productos existentes en el Grouping Agent. Se distingue entre más fotos del mismo artículo,
+  otra unidad nueva (más stock) y otra unidad usada (producto vinculado). Siempre con confirmación.
 - **Listing Agent:** título o `family_name` y descripción, solo con datos verificados e
   incluyendo los defectos.
 - **Monitor:** propone ajustes dentro de límites.
@@ -216,7 +246,8 @@ En los tres, el pricing, el payload y los límites son código.
 - OAuth: `access_token` de 6 h. `refresh_token` de 6 meses y **de un solo uso**: solo vale el último, así que hay que renovar bajo un lock y persistir de forma atómica. Debe autorizar el **administrador** de la cuenta, no un colaborador. `redirect_uri` debe coincidir exactamente con el registrado. Hace falta el scope `offline_access`.
 - **La búsqueda pública por palabra clave (`/sites/MLA/search?q=`) devuelve 403.** El precio de mercado previo a publicar sale de una búsqueda web externa más el catálogo (`/products/search`, `/products/{id}`). Después de publicar: `/suggestions/items/{id}/details` y `price_to_win`. No hacer scraping de Mercado Libre.
 - Modelo **User Products**: si el usuario tiene el tag `user_product_seller`, no se envía `title` (lo genera ML), se envía `family_name` y no se permite el array `variations`.
-- Condición: preferir el atributo `ITEM_CONDITION` sobre `condition`.
+- Condición: preferir el atributo `ITEM_CONDITION` sobre `condition`. Sus valores dependen de la categoría y hay que leerlos de la API. Además de Nuevo / Usado / Reacondicionado, existe **"Caja abierta"**, que no está en la doc pero sí en la API (por ejemplo, los termos no la admiten).
+- `/products/search` y `/products/{id}` **requieren token**. `domain_discovery`, `/categories/{id}` y `/categories/{id}/attributes` son públicos. Los resultados de `/products/search` traen `settings.listing_strategy` (`catalog_required` = se publica obligatoriamente en catálogo).
 - Fotos: `POST /pictures/items/upload` (multipart), mínimo 500 px, ideal 1200×1200, máximo 10 MB.
 - La descripción se crea aparte, después del ítem: `POST /items/{id}/description`.
 - `/items?ids=` está deprecado: usar `/items/bulk?ids=`.
@@ -239,7 +270,7 @@ httpx y APScheduler dentro del proceso. Docker opcional.
 3. Implementar por fases, con código funcional y tests con pytest (API de ML mockeada) en cada una:
    1. OAuth y asistente de configuración.
    2. Carpetas, control de calidad de fotos, orden automático de fotos sueltas (Grouping Agent), identificación por visión y estado del artículo (Vision Agent + política).
-   3. Confirmación del producto contra el catálogo de ML.
+   3. Confirmación del producto contra el catálogo y la categoría de ML (Catalog Matcher).
    4. Investigación y pricing.
    5. Preview.
    6. Publicación.

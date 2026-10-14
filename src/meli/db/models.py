@@ -2,6 +2,10 @@
 
 Fase 1: tokens OAuth y states pendientes.
 Fase 2: productos (una carpeta = un producto), sus imágenes y los análisis de visión.
+Fase 3: identificación contra el catálogo y la categoría de Mercado Libre.
+
+Sin migraciones todavía: cada fase agrega tablas nuevas en lugar de columnas, para que
+`create_all` no rompa bases existentes.
 """
 
 from datetime import UTC, datetime
@@ -48,6 +52,7 @@ class ProductStatus:
     PENDING_ANALYSIS = "pendiente_analisis"
     ANALYZED = "analizado"
     NEEDS_REVIEW = "requiere_revision"
+    IDENTIFIED = "identificado"
     ANALYSIS_ERROR = "error_analisis"
     NO_IMAGES = "sin_imagenes"
     DUPLICATE = "duplicado"
@@ -90,6 +95,9 @@ class Product(Base):
     analyses: Mapped[list["VisionAnalysis"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="VisionAnalysis.id"
     )
+    identifications: Mapped[list["CatalogIdentification"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="CatalogIdentification.id"
+    )
 
 
 class ProductImage(Base):
@@ -127,3 +135,36 @@ class VisionAnalysis(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     product: Mapped[Product] = relationship(back_populates="analyses")
+
+
+class CatalogIdentification(Base):
+    """Resultado de confirmar el producto contra Mercado Libre (categoría, catálogo, requisitos)."""
+
+    __tablename__ = "catalog_identifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    query: Mapped[str] = mapped_column(String(512))
+
+    category_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    category_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    category_path: Mapped[list[str]] = mapped_column(JSON, default=list)
+    domain_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    predictions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+
+    match_level: Mapped[str] = mapped_column(String(32))  # exacto / probable / ambiguo / sin_coincidencia
+    catalog_product_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    catalog_product_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    listing_strategy: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    candidates: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # id -> {name, value, source}
+    missing_required: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    conditional_required: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    allowed_conditions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    max_title_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    product: Mapped[Product] = relationship(back_populates="identifications")

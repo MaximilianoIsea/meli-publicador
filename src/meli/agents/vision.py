@@ -25,6 +25,9 @@ Estado del artículo (condition):
 - "new": sin uso. Las señales fuertes son caja sellada de fábrica, film o precinto intactos, \
 plásticos protectores sin retirar. Un producto que solo "se ve impecable" sin esas señales puede \
 estar usado: en ese caso bajá la confianza y aclaralo.
+- "open_box" (caja abierta): sin uso, pero con el embalaje original abierto (precinto roto, \
+film retirado) y sin señales de uso en el producto. Usalo en lugar de "new" cuando el producto \
+se ve impecable pero la caja ya fue abierta.
 - "used": cualquier señal de uso (marcas, desgaste, suciedad, piezas reemplazadas, caja abierta \
 con accesorios faltantes) o cuando el vendedor lo declara.
 - "refurbished": reparado o restaurado profesionalmente para la venta. No se puede confirmar \

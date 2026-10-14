@@ -1,5 +1,7 @@
-"""Comandos de productos: organize, scan, analyze, process, products, show."""
+"""Comandos de productos: organize, scan, analyze, identify, process, products, show."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import typer
@@ -7,24 +9,30 @@ from sqlalchemy import select
 
 from meli.agents.claude import AgentError
 from meli.agents.condition import CONDITION_LABELS, GRADE_LABELS
+from meli.catalog.matcher import MATCH_LABELS
 from meli.config import Settings, get_settings
 from meli.db.models import Product, ProductStatus
+from meli.errors import ConfigError, MeliError
 from meli.ingest.images import ISSUE_LABELS
 from meli.ingest.organizer import REVIEW_FOLDER, OrganizePlan
 from meli.ingest.scanner import ScanSummary
 from meli.logging_setup import setup_logging
 from meli.prompts import confirm
+from meli.orchestrator.identification import ProductIdentifier
 from meli.services import (
     build_analyzer,
     build_database,
+    build_identifier,
     build_organizer,
     build_scanner,
+    build_services,
     has_anthropic_credentials,
 )
 
 STATUS_LABELS = {
     ProductStatus.PENDING_ANALYSIS: ("Pendiente de análisis", "cyan"),
     ProductStatus.ANALYZED: ("Analizado", "green"),
+    ProductStatus.IDENTIFIED: ("Identificado", "green"),
     ProductStatus.NEEDS_REVIEW: ("Requiere revisión", "yellow"),
     ProductStatus.ANALYSIS_ERROR: ("Error", "red"),
     ProductStatus.NO_IMAGES: ("Sin fotos válidas", "red"),
@@ -141,6 +149,48 @@ def _run_analyze(settings: Settings, ids: list[int] | None, retry_errors: bool) 
         engine.dispose()
 
 
+@contextmanager
+def open_identifier(settings: Settings) -> Iterator[ProductIdentifier | None]:
+    """El identificador necesita la cuenta de Mercado Libre vinculada (el catálogo usa el token)."""
+    try:
+        settings.require_oauth()
+    except ConfigError:
+        typer.secho("Para identificar en el catálogo de Mercado Libre falta configurar la cuenta: ./meli setup", fg="yellow")
+        yield None
+        return
+    services = build_services(settings)
+    try:
+        if services.tokens.current() is None:
+            typer.secho("Para identificar en el catálogo falta vincular tu cuenta: ./meli auth login", fg="yellow")
+            yield None
+        else:
+            yield build_identifier(services)
+    finally:
+        services.close()
+
+
+def _run_identify(settings: Settings, ids: list[int] | None) -> None:
+    with open_identifier(settings) as identifier:
+        if identifier is None:
+            return
+        targets = ids or identifier.pending_ids()
+        if not targets:
+            typer.echo("No hay productos para identificar.")
+            return
+        typer.echo(f"Identificando {len(targets)} producto(s) en Mercado Libre...")
+        try:
+            for product_id in targets:
+                typer.echo(f"  #{product_id} ...", nl=False)
+                report = identifier.identify(product_id)
+                typer.echo(f" {report.folder}: {_status(report.status)}")
+                if report.message:
+                    typer.echo(f"      {report.message}")
+        except MeliError as exc:
+            typer.secho(f"\n{exc}", fg="red", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo("Detalle de cada uno: ./meli show <número>")
+
+
 def register(app: typer.Typer) -> None:
     @app.command()
     def organize(
@@ -174,16 +224,25 @@ def register(app: typer.Typer) -> None:
         _run_analyze(_settings(), ids, reintentar)
 
     @app.command()
+    def identify(
+        ids: list[int] = typer.Argument(None, help="Números de producto. Sin números: todos los analizados pendientes."),
+    ) -> None:
+        """Confirma el producto en Mercado Libre: categoría, catálogo y atributos obligatorios."""
+        _run_identify(_settings(), ids)
+
+    @app.command()
     def process(
         reintentar: bool = typer.Option(False, "--reintentar", help="Incluye los que terminaron con error."),
         si: bool = typer.Option(False, "--si", help="Ordena las fotos sueltas sin pedir confirmación."),
     ) -> None:
-        """Ordena las fotos sueltas, escanea la carpeta y analiza todo lo pendiente."""
+        """Ordena las fotos sueltas, escanea, analiza e identifica todo lo pendiente."""
         settings = _settings()
         _run_organize(settings, None, si)
         _run_scan(settings)
         typer.echo()
         _run_analyze(settings, None, reintentar)
+        typer.echo()
+        _run_identify(settings, None)
 
     @app.command()
     def products() -> None:
@@ -261,9 +320,39 @@ def _print_product(p: Product) -> None:
     for req in decision["requirements"]:
         typer.echo(f"  Requisito: {req}")
 
+    if p.identifications:
+        _print_identification(p.identifications[-1])
+
     if p.review_reasons:
         typer.secho("\nPara revisar:", fg="yellow")
         for reason in p.review_reasons:
             typer.echo(f"  • {reason}")
     if result["notes_for_reviewer"]:
         typer.echo(f"\nNotas del análisis: {result['notes_for_reviewer']}")
+
+
+def _print_identification(ident) -> None:
+    typer.echo("\nMercado Libre:")
+    if ident.category_id:
+        typer.echo(f"  Categoría:        {' > '.join(ident.category_path)} ({ident.category_id})")
+    typer.echo(f"  Catálogo:         {MATCH_LABELS.get(ident.match_level, ident.match_level)}")
+    if ident.catalog_product_id:
+        typer.echo(f"                    {ident.catalog_product_name} ({ident.catalog_product_id})")
+    elif ident.match_level in ("probable", "ambiguo") and ident.candidates:
+        for c in ident.candidates[:3]:
+            if not c["conflicts"]:
+                typer.echo(f"                    ¿{c['name']}? ({c['product_id']})")
+    if ident.listing_strategy == "catalog_required":
+        typer.echo("                    Se publica obligatoriamente en catálogo")
+    if ident.allowed_conditions:
+        typer.echo(f"  Estados admitidos: {', '.join(CONDITION_LABELS[c] for c in ident.allowed_conditions)}")
+    if ident.attributes:
+        typer.echo("  Atributos:")
+        for attr_id, a in sorted(ident.attributes.items()):
+            typer.echo(f"    {a['name'][:28]:<28} {str(a['value'])[:40]:<40} ({a['source']})")
+    if ident.missing_required:
+        names = ", ".join(r["name"] for r in ident.missing_required)
+        typer.secho(f"  Faltan obligatorios: {names} (se buscan en la Fase 4)", fg="yellow")
+    if ident.conditional_required:
+        names = ", ".join(r["name"] for r in ident.conditional_required)
+        typer.echo(f"  Pueden ser obligatorios según el resto de la publicación: {names}")

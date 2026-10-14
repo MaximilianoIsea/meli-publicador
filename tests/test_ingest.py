@@ -75,13 +75,13 @@ def test_parse_notes_recognizes_condition_and_quantity():
     assert notes["extra"] == {"Notas": "rayón chico en la tapa"}
 
 
-@pytest.mark.parametrize("value,expected", [("nuevo", "new"), ("REACONDICIONADO", "refurbished"), ("sellado", "new")])
+@pytest.mark.parametrize("value,expected", [("nuevo", "new"), ("REACONDICIONADO", "refurbished"), ("sellado", "new"), ("Caja Abierta", "open_box")])
 def test_parse_notes_condition_aliases(value, expected):
     assert parse_notes(f"estado: {value}")["condition"] == expected
 
 
 def test_parse_notes_rejects_unknown_condition():
-    with pytest.raises(NotesError, match="nuevo, usado o reacondicionado"):
+    with pytest.raises(NotesError, match="nuevo, caja abierta, usado o reacondicionado"):
         parse_notes("estado: casi nuevo")
 
 

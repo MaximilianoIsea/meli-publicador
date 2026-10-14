@@ -9,6 +9,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | [docs/VIABILIDAD_Y_ARQUITECTURA.md](docs/VIABILIDAD_Y_ARQUITECTURA.md) | Qué permite la API de Mercado Libre, arquitectura y estructura de carpetas |
 | [docs/AGENTES.md](docs/AGENTES.md) | Cada agente de IA: prompt exacto, qué devuelve y qué reglas deciden sobre su resultado |
 | [docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) | Prompt autosuficiente para recrear el proyecto y sus agentes desde cero |
+| [docs/ANALISIS_COMPETITIVO_FASE4.md](docs/ANALISIS_COMPETITIVO_FASE4.md) | Comparación con las herramientas de Mercado Libre y diseño de la Fase 4 |
 
 ## Estado
 
@@ -16,7 +17,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 |---|---|
 | 1. OAuth con Mercado Libre + asistente de configuración | ✅ |
 | 2. Carpetas, orden de fotos sueltas, identificación por visión y estado del artículo | ✅ |
-| 3. Confirmación del producto contra el catálogo de Mercado Libre | pendiente |
+| 3. Confirmación del producto contra el catálogo y la categoría de Mercado Libre | ✅ |
 | 4. Investigación de specs y precios | pendiente |
 | 5. Preview de publicación | pendiente |
 | 6. Publicación por API | pendiente |
@@ -95,23 +96,45 @@ cantidad: 1
 notas: funciona perfecto, la batería dura unas 20 horas
 ```
 
-`estado` acepta `nuevo`, `usado` o `reacondicionado`. Si lo indicás, manda tu
+`estado` acepta `nuevo`, `caja abierta`, `usado` o `reacondicionado`. Si lo indicás, manda tu
 declaración. Si las fotos la contradicen (por ejemplo, declarás "nuevo" y se ve
 desgaste), el producto queda marcado para revisión.
 
 ### Estado del artículo
 
-La IA clasifica cada producto como **Nuevo**, **Usado** o **Reacondicionado**,
-los mismos estados que admite Mercado Libre. Además le asigna un estado estético
+La IA clasifica cada producto como **Nuevo**, **Caja abierta**, **Usado** o
+**Reacondicionado**, los estados que admite Mercado Libre. Además le asigna un estado estético
 (sin uso, como nuevo, muy bueno, bueno, aceptable o con fallas) y detalla los
 defectos visibles con la foto donde se ven. Para no publicar nada engañoso:
 
 - **Nuevo** desde las fotos solo se acepta si se ve la **caja sellada**. Si no,
   pide que lo confirmes en `info.txt`.
+- **Caja abierta** (sin uso, con el embalaje abierto) se acepta si no hay ningún
+  rastro de uso.
 - **Reacondicionado** nunca se asume por fotos: tenés que confirmarlo. Mercado
   Libre exige además 90 días de garantía o más.
 - Los defectos graves siempre quedan para revisión, porque tienen que figurar en la descripción.
 - Si la marca o el modelo no se pueden leer con seguridad, también queda para revisión.
+
+### Identificación en Mercado Libre (Fase 3)
+
+Con la cuenta vinculada, `./meli process` (o `./meli identify`) confirma cada producto analizado:
+
+1. **Categoría** con el predictor oficial de Mercado Libre.
+2. **Producto del catálogo:** primero por código de barras y si no por marca, modelo y
+   variante. Se asocia solo si la coincidencia es **exacta**: misma marca y modelo, ningún
+   dato en contra y las variantes vistas confirmadas. "iPhone 13" nunca se confunde con
+   "iPhone 13 Pro". Si hay varios candidatos o falta verificar algo, queda para revisión
+   con los candidatos a la vista. Asociar un producto equivocado del catálogo genera
+   reclamos y puede suspender la cuenta.
+3. **Requisitos de la categoría**, leídos en el momento:
+   - qué estados admite (por ejemplo, los termos no admiten "Caja abierta");
+   - qué atributos obligatorios faltan;
+   - cuáles pueden ser obligatorios según el resto de la publicación;
+   - si se publica obligatoriamente en catálogo.
+
+`./meli show <número>` muestra la categoría, el producto del catálogo y cada atributo
+con su origen (catálogo, fotos o estado).
 
 ### Qué se revisa en cada foto
 
@@ -139,10 +162,11 @@ Todos se ejecutan como `./meli <comando>`.
 | Comando | Qué hace |
 |---|---|
 | `meli setup` | Asistente de configuración (credenciales + vinculación) |
-| `meli process` | Ordena las fotos sueltas, escanea `productos/` y analiza lo pendiente (`--si` no pide confirmación) |
+| `meli process` | Ordena las fotos sueltas, escanea `productos/`, analiza e identifica lo pendiente (`--si` no pide confirmación) |
 | `meli organize [carpeta]` | Agrupa fotos sueltas (o una carpeta mezclada) en una subcarpeta por producto |
 | `meli scan` | Solo escanea (detecta carpetas y fotos nuevas, sin IA) |
 | `meli analyze [números]` | Analiza los pendientes, o los indicados (`--reintentar` incluye los que fallaron) |
+| `meli identify [números]` | Confirma en Mercado Libre: categoría, producto del catálogo, estados admitidos y atributos obligatorios (requiere la cuenta vinculada) |
 | `meli products` | Lista los productos y su estado |
 | `meli show <número>` | Detalle: fotos, datos detectados con confianza y estado del artículo |
 | `meli auth login` | Vincula la cuenta (flujo manual: pegás la URL de redirección) |
