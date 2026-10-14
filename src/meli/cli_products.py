@@ -1,0 +1,269 @@
+"""Comandos de productos: organize, scan, analyze, process, products, show."""
+
+from pathlib import Path
+
+import typer
+from sqlalchemy import select
+
+from meli.agents.claude import AgentError
+from meli.agents.condition import CONDITION_LABELS, GRADE_LABELS
+from meli.config import Settings, get_settings
+from meli.db.models import Product, ProductStatus
+from meli.ingest.images import ISSUE_LABELS
+from meli.ingest.organizer import REVIEW_FOLDER, OrganizePlan
+from meli.ingest.scanner import ScanSummary
+from meli.logging_setup import setup_logging
+from meli.prompts import confirm
+from meli.services import (
+    build_analyzer,
+    build_database,
+    build_organizer,
+    build_scanner,
+    has_anthropic_credentials,
+)
+
+STATUS_LABELS = {
+    ProductStatus.PENDING_ANALYSIS: ("Pendiente de análisis", "cyan"),
+    ProductStatus.ANALYZED: ("Analizado", "green"),
+    ProductStatus.NEEDS_REVIEW: ("Requiere revisión", "yellow"),
+    ProductStatus.ANALYSIS_ERROR: ("Error", "red"),
+    ProductStatus.NO_IMAGES: ("Sin fotos válidas", "red"),
+    ProductStatus.DUPLICATE: ("Duplicado", "magenta"),
+    ProductStatus.FOLDER_MISSING: ("Carpeta no encontrada", "red"),
+}
+
+
+def _settings() -> Settings:
+    settings = get_settings()
+    setup_logging("WARNING" if settings.log_level.upper() == "INFO" else settings.log_level)
+    return settings
+
+
+def _status(status: str) -> str:
+    label, color = STATUS_LABELS.get(status, (status, "white"))
+    return typer.style(label, fg=color)
+
+
+def _print_scan(summary: ScanSummary) -> None:
+    for name in summary.new:
+        typer.echo(f"  + nuevo:       {name}")
+    for name in summary.changed:
+        typer.echo(f"  ~ actualizado: {name}")
+    for old, new in summary.moved:
+        typer.echo(f"  → renombrado:  {old} → {new}")
+    for name, original in summary.duplicates:
+        typer.secho(f"  = duplicado:   {name} (mismas fotos que {original}, no se analiza)", fg="magenta")
+    for name in summary.settling:
+        typer.echo(f"  … copiando:    {name} (se procesa en el próximo escaneo)")
+    for name, error in summary.errors:
+        typer.secho(f"  ! error:       {name}: {error}", fg="red")
+    for name in summary.missing:
+        typer.secho(f"  - no está:     {name}", fg="red")
+    total_changes = len(summary.new) + len(summary.changed) + len(summary.moved)
+    typer.echo(f"Escaneo listo: {total_changes} con cambios, {len(summary.unchanged)} sin cambios.")
+
+
+def _run_scan(settings: Settings) -> None:
+    engine, sessions = build_database(settings)
+    try:
+        typer.echo(f"Escaneando {settings.products_dir.resolve()} ...")
+        _print_scan(build_scanner(settings, sessions).scan())
+    finally:
+        engine.dispose()
+
+
+def _print_plan(plan: OrganizePlan) -> None:
+    total = sum(len(g.files) for g in plan.groups) + len(plan.to_review)
+    typer.echo(f"Se encontraron {len(plan.groups)} producto(s) en {total} foto(s):")
+    for group in plan.groups:
+        units = f", {group.quantity} unidades" if group.quantity > 1 else ""
+        typer.secho(f"  → {group.folder}/  ({len(group.files)} foto(s){units}) {group.description}", fg="green")
+        typer.echo(f"       {', '.join(f.name for f in group.files)}")
+    if plan.to_review:
+        typer.secho(f"  → {REVIEW_FOLDER}/  ({len(plan.to_review)} foto(s) para que las ubiques vos)", fg="yellow")
+        for path, reason in plan.to_review:
+            typer.echo(f"       {path.name}: {reason}")
+    for path in plan.settling:
+        typer.echo(f"  … {path.name} se está copiando: se ordena en la próxima corrida")
+
+
+def _run_organize(settings: Settings, source: Path | None, yes: bool) -> None:
+    """Agrupa fotos sueltas por producto y las mueve a una subcarpeta cada uno."""
+    organizer = build_organizer(settings)
+    folder = source or settings.products_dir
+    ready, _ = organizer.loose_photos(folder)
+    if not ready:
+        return
+    if not has_anthropic_credentials(settings):
+        typer.secho(
+            f"Hay {len(ready)} foto(s) sueltas en {folder}, pero para ordenarlas falta la API key "
+            "de Anthropic (./meli setup). Mientras tanto, podés crear las carpetas a mano.",
+            fg="yellow",
+        )
+        return
+    typer.echo(f"Ordenando {len(ready)} foto(s) sueltas en {folder} ...")
+    try:
+        plan = organizer.plan(folder)
+    except AgentError as exc:
+        typer.secho(f"No se pudieron ordenar las fotos: {exc}", fg="red", err=True)
+        return
+    if plan.is_empty:
+        return
+    _print_plan(plan)
+    if not yes and not confirm("¿Muevo las fotos así?", default=True):
+        typer.echo("No se movió nada.")
+        return
+    moves = organizer.apply(plan)
+    typer.secho(f"Listo: {len(moves)} foto(s) movidas. Historial en {settings.products_dir}/_historial_organizar.txt", fg="green")
+
+
+def _run_analyze(settings: Settings, ids: list[int] | None, retry_errors: bool) -> None:
+    engine, sessions = build_database(settings)
+    try:
+        if not has_anthropic_credentials(settings):
+            typer.secho("Falta la API key de Anthropic para analizar fotos. Corré ./meli setup.", fg="red", err=True)
+            raise typer.Exit(1)
+        analyzer = build_analyzer(settings, sessions)
+
+        targets = ids or analyzer.pending_ids(retry_errors=retry_errors)
+        if not targets:
+            typer.echo("No hay productos pendientes de análisis.")
+            return
+        typer.echo(f"Analizando {len(targets)} producto(s) con {settings.vision_model}...")
+        for product_id in targets:
+            typer.echo(f"  #{product_id} ...", nl=False)
+            report = analyzer.analyze(product_id)
+            typer.echo(f" {report.folder}: {_status(report.status)}")
+            if report.message:
+                typer.echo(f"      {report.message}")
+        typer.echo("Detalle de cada uno: ./meli show <número>")
+    finally:
+        engine.dispose()
+
+
+def register(app: typer.Typer) -> None:
+    @app.command()
+    def organize(
+        carpeta: str = typer.Argument(None, help="Carpeta con productos mezclados. Sin indicar: las fotos sueltas en productos/."),
+        si: bool = typer.Option(False, "--si", help="Mueve sin pedir confirmación."),
+    ) -> None:
+        """Ordena fotos sueltas en una subcarpeta por producto (nombre por marca y modelo)."""
+        settings = _settings()
+        source = None
+        if carpeta:
+            source = settings.products_dir / carpeta
+            if not source.is_dir():
+                typer.secho(f"No existe la carpeta {source}.", fg="red")
+                raise typer.Exit(1)
+        if not build_organizer(settings).loose_photos(source)[0]:
+            typer.echo("No hay fotos sueltas para ordenar.")
+            return
+        _run_organize(settings, source, si)
+
+    @app.command()
+    def scan() -> None:
+        """Busca productos nuevos o con fotos nuevas en la carpeta de productos."""
+        _run_scan(_settings())
+
+    @app.command()
+    def analyze(
+        ids: list[int] = typer.Argument(None, help="Números de producto. Sin números: todos los pendientes."),
+        reintentar: bool = typer.Option(False, "--reintentar", help="Incluye los que terminaron con error."),
+    ) -> None:
+        """Analiza las fotos con IA: identifica el producto y evalúa su estado."""
+        _run_analyze(_settings(), ids, reintentar)
+
+    @app.command()
+    def process(
+        reintentar: bool = typer.Option(False, "--reintentar", help="Incluye los que terminaron con error."),
+        si: bool = typer.Option(False, "--si", help="Ordena las fotos sueltas sin pedir confirmación."),
+    ) -> None:
+        """Ordena las fotos sueltas, escanea la carpeta y analiza todo lo pendiente."""
+        settings = _settings()
+        _run_organize(settings, None, si)
+        _run_scan(settings)
+        typer.echo()
+        _run_analyze(settings, None, reintentar)
+
+    @app.command()
+    def products() -> None:
+        """Lista los productos registrados y su estado."""
+        settings = _settings()
+        engine, sessions = build_database(settings)
+        try:
+            with sessions() as session:
+                rows = list(session.scalars(select(Product).order_by(Product.id)))
+            if not rows:
+                typer.echo(f"No hay productos. Creá una carpeta por producto en {settings.products_dir}/ y corré ./meli process")
+                return
+            for p in rows:
+                name = " ".join(x for x in (p.detected_product, p.brand, p.model) if x) or "-"
+                condition = CONDITION_LABELS.get(p.condition, "-") if p.condition else "-"
+                typer.echo(f"#{p.id:<4} {p.folder_path:<24} {_status(p.status):<32} {name[:40]:<40} {condition}")
+        finally:
+            engine.dispose()
+
+    @app.command()
+    def show(product_id: int = typer.Argument(..., help="Número de producto (ver ./meli products)")) -> None:
+        """Muestra el detalle de un producto: fotos, datos detectados y estado."""
+        settings = _settings()
+        engine, sessions = build_database(settings)
+        try:
+            with sessions() as session:
+                p = session.get(Product, product_id)
+                if p is None:
+                    typer.secho(f"No existe el producto #{product_id}.", fg="red")
+                    raise typer.Exit(1)
+                _print_product(p)
+        finally:
+            engine.dispose()
+
+
+def _print_product(p: Product) -> None:
+    typer.secho(f"Producto #{p.id} — carpeta '{p.folder_path}'", bold=True)
+    typer.echo(f"Estado del flujo: {_status(p.status)}")
+    if p.last_error:
+        typer.secho(f"Error: {p.last_error}", fg="red")
+
+    typer.echo("\nFotos:")
+    for img in p.images:
+        size = f"{img.width}x{img.height}" if img.width else "?"
+        mark = "✓" if img.usable else "✗"
+        issues = "; ".join(ISSUE_LABELS.get(i, i) for i in img.issues)
+        typer.echo(f"  {mark} {img.filename} ({size}) {issues}")
+
+    if not p.analyses:
+        return
+    result = p.analyses[-1].result
+    decision = p.analyses[-1].condition_decision
+
+    typer.echo("\nDatos detectados (confianza):")
+    for key, label in (
+        ("product_type", "Producto"), ("brand", "Marca"), ("model", "Modelo"), ("variant", "Variante"),
+        ("version", "Versión"), ("color", "Color"), ("size", "Tamaño"), ("capacity", "Capacidad"),
+        ("model_number", "N.º de modelo"), ("product_code", "Código"), ("barcode", "Código de barras"),
+    ):
+        attr = result[key]
+        if attr["value"]:
+            typer.echo(f"  {label:<17} {attr['value']} ({attr['confidence']:.0%})")
+    if result["accessories"]:
+        typer.echo(f"  {'Incluye':<17} {', '.join(result['accessories'])}")
+
+    cond = result["condition"]
+    typer.echo("\nEstado del artículo:")
+    final = CONDITION_LABELS[decision["condition"]] if decision["condition"] else "A confirmar"
+    typer.echo(f"  Condición:        {final} (según {decision['source']})")
+    typer.echo(f"  Sugerida (fotos): {CONDITION_LABELS[cond['suggested']]} ({cond['confidence']:.0%})")
+    typer.echo(f"  Estado estético:  {GRADE_LABELS.get(cond['cosmetic_grade'], cond['cosmetic_grade'])}")
+    typer.echo(f"  Explicación:      {cond['reasoning']}")
+    for defect in cond["defects"]:
+        typer.echo(f"  Defecto ({defect['severity']}): {defect['description']} (foto {defect['image_index']})")
+    for req in decision["requirements"]:
+        typer.echo(f"  Requisito: {req}")
+
+    if p.review_reasons:
+        typer.secho("\nPara revisar:", fg="yellow")
+        for reason in p.review_reasons:
+            typer.echo(f"  • {reason}")
+    if result["notes_for_reviewer"]:
+        typer.echo(f"\nNotas del análisis: {result['notes_for_reviewer']}")

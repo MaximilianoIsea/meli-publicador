@@ -33,6 +33,7 @@ precio, stock y estado → se sugieren o aplican ajustes.
 Quien lo use no es necesariamente programador. Por eso:
 
 - **Instalación en un solo comando** (`./instalar.sh`) que detecta Python, crea el entorno e instala dependencias.
+- Preguntas sí/no que acepten respuestas en español ("s", "sí", "n", "no").
 - **Asistente interactivo** (`./meli setup`) que pide las credenciales, valida el redirect URI, genera la clave de cifrado, escribe el `.env` sin pisar valores existentes y vincula la cuenta en el mismo paso.
 - **Atajo `./meli <comando>`**, sin necesidad de activar entornos virtuales.
 - Abrir el navegador automáticamente cuando haga falta autorizar.
@@ -42,8 +43,12 @@ Quien lo use no es necesariamente programador. Por eso:
 
 ## Funcionalidades
 
-1. **Monitoreo de carpetas:** detectar subcarpetas o imágenes nuevas. Llevar un registro (hash de archivos) para no procesar dos veces el mismo producto.
-2. **Visión:** de todas las fotos, extraer tipo de producto, categoría, marca, modelo, variante, versión, color, tamaño, capacidad, número de modelo, códigos (EAN/UPC), estado, accesorios, características y defectos visibles. **Confianza por atributo**: no inventar nada y marcar para revisión lo que tenga baja confianza.
+1. **Monitoreo de carpetas:** detectar subcarpetas o imágenes nuevas. Llevar un registro (hash de archivos) para no procesar dos veces el mismo producto. Esperar a que terminen de copiarse los archivos, detectar carpetas duplicadas o renombradas, e ignorar las carpetas que empiezan con `_`.
+   - **Fotos sueltas:** si las fotos se dejan todas juntas en la carpeta raíz (o una carpeta mezcla productos), un agente de agrupamiento decide cuántos productos distintos hay y qué fotos son de cada uno (1, 2 o n fotos por producto). Las unidades nuevas idénticas van juntas con su cantidad, y las usadas distinguibles van separadas. Cada grupo se mueve a una subcarpeta con nombre **corto** (máximo configurable, 40 caracteres), armado por código con marca y modelo o, si no se leen, con el tipo de producto. Hay que mostrar el plan y pedir confirmación antes de mover, nunca pisar archivos, mandar las fotos dudosas a `_revisar/` y dejar un historial de movimientos. El código valida que cada foto quede en un solo grupo.
+2. **Visión:** de todas las fotos (hasta un máximo configurable, primero las que no tienen avisos de calidad), extraer tipo de producto, categoría, marca, modelo, variante, versión, color, tamaño, capacidad, número de modelo, códigos (EAN/UPC), estado, accesorios, características y defectos visibles. **Confianza por atributo**: no inventar nada y marcar para revisión lo que tenga baja confianza.
+   - **Estado del artículo:** clasificar como Nuevo / Usado / Reacondicionado (los estados de ML, atributo `ITEM_CONDITION`), con estado estético, tipo de embalaje y defectos con gravedad e imagen. La decisión final la toma una **política determinística y testeada**, no el LLM: "nuevo" solo con caja sellada y confianza alta, "reacondicionado" nunca por fotos (exige 90 días de garantía), los defectos graves siempre a revisión y la declaración del vendedor manda, pero si las fotos la contradicen queda para revisión.
+   - Archivo opcional `info.txt` por carpeta (`estado:`, `cantidad:`, `notas:`) para declarar lo que las fotos no muestran.
+   - Control de calidad de cada foto antes del análisis: mínimo 500 px, recomendado 1200 px, 10 MB, desenfoque y fotos repetidas.
 3. **Investigación web:** fabricante, ML del país, tiendas locales y, como respaldo, Amazon/eBay. Specs oficiales y precios nuevo/usado (promedio, mínimo, máximo). Priorizar precios locales y convertir otras monedas con un tipo de cambio actualizado. Registrar fuente, URL, precio y moneda originales, tipo de cambio, precio convertido y fecha. Descartar publicaciones que no sean exactamente la misma variante.
 4. **Pricing:** combinar condición, estado, estadísticas de mercado, comisiones de ML, envío, margen configurable y velocidad de venta deseada. Generar precio mínimo, recomendado y máximo, con una explicación breve. Regla configurable `precio_final = promedio_mercado * factor`.
 5. **Imágenes:** usar las fotos propias como principales. Las imágenes externas solo sirven para identificar el producto y **nunca se publican** sin una licencia verificable. Procesamiento opcional (recorte, centrado, iluminación, fondo blanco) sin ocultar el estado real.

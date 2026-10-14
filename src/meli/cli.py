@@ -7,9 +7,11 @@ from pathlib import Path
 
 import typer
 
+from meli import cli_products
 from meli.config import get_settings
 from meli.errors import MeliAPIError, MeliError
 from meli.logging_setup import setup_logging
+from meli.prompts import confirm
 from meli.meli_api.crypto import TokenCipher
 from meli.meli_api.oauth import parse_callback_url
 from meli.services import Services, build_services
@@ -22,6 +24,7 @@ DEVCENTER_URL = "https://developers.mercadolibre.com.ar/devcenter"
 app = typer.Typer(help="Publicador automatizado para Mercado Libre Argentina.", no_args_is_help=True)
 auth_app = typer.Typer(help="Vinculación OAuth con Mercado Libre.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
+cli_products.register(app)
 
 
 def _services() -> Services:
@@ -161,16 +164,27 @@ def setup() -> None:
             default=current.get("MELI_REDIRECT_URI") or None,
         )
         problem = redirect_uri_problem(redirect)
-        if not problem or typer.confirm(f"Aviso: {problem} ¿Usarlo igual?", default=False):
+        if not problem or confirm(f"Aviso: {problem} ¿Usarlo igual?", default=False):
             break
-    use_pkce = typer.confirm(
+    use_pkce = confirm(
         "¿Tu app tiene PKCE habilitado?", default=current.get("MELI_USE_PKCE", "").lower() == "true"
+    )
+
+    has_anthropic_key = bool(current.get("ANTHROPIC_API_KEY"))
+    anthropic_key = typer.prompt(
+        "API key de Anthropic, para analizar las fotos (console.anthropic.com)"
+        + (" [Enter para mantener la actual]" if has_anthropic_key else " [Enter para omitir]"),
+        default="",
+        hide_input=True,
+        show_default=False,
     )
 
     values = {"MELI_CLIENT_ID": client_id.strip(), "MELI_REDIRECT_URI": redirect.strip()}
     values["MELI_USE_PKCE"] = "true" if use_pkce else "false"
     if secret:
         values["MELI_CLIENT_SECRET"] = secret.strip()
+    if anthropic_key:
+        values["ANTHROPIC_API_KEY"] = anthropic_key.strip()
     # Nunca regenerar una clave existente: dejaría ilegibles los tokens guardados
     if not current.get("TOKEN_ENCRYPTION_KEY"):
         values["TOKEN_ENCRYPTION_KEY"] = TokenCipher.generate_key()
@@ -178,7 +192,7 @@ def setup() -> None:
     get_settings.cache_clear()
     typer.secho("Configuración guardada en .env\n", fg="green")
 
-    if not typer.confirm("¿Vinculamos tu cuenta de Mercado Libre ahora?", default=True):
+    if not confirm("¿Vinculamos tu cuenta de Mercado Libre ahora?", default=True):
         typer.echo("Cuando quieras: ./meli auth login")
         return
     services = _services()

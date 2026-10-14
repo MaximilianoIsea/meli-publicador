@@ -98,7 +98,8 @@ alucinaciones en decisiones críticas y facilita los tests.
 | Componente | Tipo | Responsabilidad |
 |---|---|---|
 | **Orchestrator** | Máquina de estados (código) | Avanza cada producto por estados: `nuevo → analizado → investigado → con_precio → borrador → aprobado → publicado`. Reintentos, idempotencia |
-| **Vision Agent** | LLM multimodal (Claude) | Fotos → JSON estructurado con confianza por atributo. Nunca rellena lo que no ve |
+| **Vision Agent** | LLM multimodal (Claude) + política de estado (código) | Fotos → JSON estructurado con confianza por atributo y evaluación del estado (nuevo/usado/reacondicionado, estado estético, defectos). Nunca rellena lo que no ve. La decisión final de condición y de revisión humana es código determinístico |
+| **Grouping Agent** | LLM multimodal (Claude) + código | Separa fotos sueltas por producto. El nombre de carpeta, la validación de que cada foto quede en un solo grupo y el movimiento de archivos son código |
 | **Research Agent** | LLM + búsqueda web + catálogo ML | Une "Product Research" y "Market Research": confirma modelo exacto, specs y precios con fuente y URL. Así se evita duplicar búsquedas |
 | **Pricing Engine** | Código puro | Filtra outliers, convierte a ARS, aplica reglas (`factor`, márgenes, comisiones, envío) y explica el cálculo |
 | **MercadoLibre Gateway** | Código puro | OAuth, cliente HTTP (retry, rate limit, 401 → refresh), categorías, atributos, fotos, ítems |

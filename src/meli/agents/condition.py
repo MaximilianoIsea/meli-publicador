@@ -1,0 +1,138 @@
+"""Política de estado del artículo y de revisión humana.
+
+El Vision Agent sugiere; esta política (código determinístico y testeado) decide si
+la sugerencia alcanza o si hace falta que una persona confirme. Criterio: publicar un
+usado como "nuevo" o esconder un defecto genera reclamos y daña la reputación, así que
+ante la duda se pide revisión.
+
+Mercado Libre admite, según la categoría, "Nuevo", "Usado" y "Reacondicionado"
+(atributo ITEM_CONDITION). Los valores exactos se consultan por categoría al armar la
+publicación (Fase 6); acá se trabaja con new / used / refurbished.
+"""
+
+from dataclasses import asdict, dataclass, field
+
+from meli.agents.schemas import ConditionAssessment, VisionResult
+
+CONDITION_LABELS = {"new": "Nuevo", "used": "Usado", "refurbished": "Reacondicionado", "unknown": "Sin determinar"}
+
+GRADE_LABELS = {
+    "sin_uso": "Sin uso",
+    "como_nuevo": "Como nuevo",
+    "muy_bueno": "Muy bueno",
+    "bueno": "Bueno",
+    "aceptable": "Aceptable",
+    "con_fallas": "Con fallas",
+    "no_determinable": "No determinable",
+}
+
+# Atributos sin los cuales no se puede identificar el producto con seguridad
+KEY_ATTRIBUTES = ("product_type", "brand", "model")
+_ATTRIBUTE_LABELS = {"product_type": "tipo de producto", "brand": "marca", "model": "modelo"}
+
+
+@dataclass
+class ConditionDecision:
+    condition: str | None  # new / used / refurbished, o None si falta confirmar
+    source: str  # "vendedor" o "fotos"
+    cosmetic_grade: str
+    review_reasons: list[str] = field(default_factory=list)
+    requirements: list[str] = field(default_factory=list)  # obligaciones para publicar
+
+    @property
+    def needs_review(self) -> bool:
+        return bool(self.review_reasons)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ConditionPolicy:
+    new_min_confidence: float = 0.85
+    used_min_confidence: float = 0.6
+
+    def decide(self, assessment: ConditionAssessment, declared: str | None) -> ConditionDecision:
+        reasons: list[str] = []
+        requirements: list[str] = []
+        serious = [d for d in assessment.defects if d.severity in ("moderado", "grave")]
+
+        if declared:
+            condition, source = declared, "vendedor"
+            if declared == "new":
+                if assessment.suggested == "used" and assessment.confidence >= self.used_min_confidence:
+                    reasons.append(
+                        "Declaraste 'nuevo' pero las fotos muestran señales de uso: "
+                        f"{assessment.reasoning}"
+                    )
+                if serious:
+                    reasons.append(
+                        "Declaraste 'nuevo' pero se ven defectos: "
+                        + "; ".join(f"{d.description} (foto {d.image_index})" for d in serious)
+                    )
+        else:
+            source = "fotos"
+            condition = None
+            suggested, confidence = assessment.suggested, assessment.confidence
+            if suggested == "unknown":
+                reasons.append("No se pudo determinar el estado. Indicalo en info.txt (estado: nuevo/usado).")
+            elif suggested == "refurbished":
+                reasons.append(
+                    "Parece reacondicionado, pero eso no se puede confirmar por fotos. "
+                    "Confirmalo en info.txt (estado: reacondicionado)."
+                )
+            elif suggested == "new":
+                if assessment.packaging != "sellado":
+                    reasons.append(
+                        "Parece nuevo, pero no se ve la caja sellada. Si es nuevo, agregá una foto del "
+                        "precinto o confirmalo en info.txt (estado: nuevo)."
+                    )
+                elif confidence < self.new_min_confidence:
+                    reasons.append(f"Parece nuevo, con confianza baja ({confidence:.0%}). Confirmalo en info.txt.")
+                else:
+                    condition = "new"
+            elif suggested == "used":
+                if confidence < self.used_min_confidence:
+                    reasons.append(f"Parece usado, con confianza baja ({confidence:.0%}). Confirmalo en info.txt.")
+                else:
+                    condition = "used"
+
+        if condition == "refurbished":
+            requirements.append("Reacondicionado: Mercado Libre exige garantía de 90 días o más.")
+        if any(d.severity == "grave" for d in assessment.defects):
+            reasons.append(
+                "Hay defectos graves: revisá que la descripción los explique. "
+                + "; ".join(f"{d.description} (foto {d.image_index})" for d in assessment.defects if d.severity == "grave")
+            )
+        if serious:
+            requirements.append("Mencionar en la descripción los defectos detectados.")
+
+        return ConditionDecision(
+            condition=condition,
+            source=source,
+            cosmetic_grade=assessment.cosmetic_grade,
+            review_reasons=reasons,
+            requirements=requirements,
+        )
+
+
+def identification_review_reasons(result: VisionResult, min_confidence: float) -> list[str]:
+    """Motivos de revisión por datos de identificación dudosos."""
+    reasons = []
+    for name in KEY_ATTRIBUTES:
+        attr = getattr(result, name)
+        label = _ATTRIBUTE_LABELS[name]
+        if attr.value is None:
+            reasons.append(f"No se pudo determinar {label}: {attr.evidence}")
+        elif attr.confidence < min_confidence:
+            reasons.append(f"{label.capitalize()} '{attr.value}' con confianza baja ({attr.confidence:.0%}): {attr.evidence}")
+    if not result.same_product_in_all_images:
+        reasons.append(
+            "Alguna foto parece de otro producto. Separalas con: ./meli organize <nombre de la carpeta>"
+        )
+    return reasons
+
+
+def overall_confidence(result: VisionResult) -> float:
+    """Confianza de la identificación: el dato clave más débil."""
+    return min(getattr(result, name).confidence if getattr(result, name).value else 0.0 for name in KEY_ATTRIBUTES)

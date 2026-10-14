@@ -32,8 +32,8 @@ def test_redirect_uri_checks():
 def test_setup_wizard_writes_env_without_linking(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env.example").write_text("AUTO_PUBLISH=false\n")
-    # client_id, secret, redirect, PKCE=no, vincular ahora=no
-    answers = "123456\nmi-secreto\nhttps://midominio.com/callback\nn\nn\n"
+    # client_id, secret, redirect, PKCE=no, API key de Anthropic, vincular ahora=no
+    answers = "123456\nmi-secreto\nhttps://midominio.com/callback\nn\nsk-ant-test\nn\n"
     result = CliRunner().invoke(app, ["setup"], input=answers)
 
     assert result.exit_code == 0, result.output
@@ -44,7 +44,9 @@ def test_setup_wizard_writes_env_without_linking(tmp_path, monkeypatch):
     assert env["MELI_USE_PKCE"] == "false"
     assert env["TOKEN_ENCRYPTION_KEY"]
     assert env["AUTO_PUBLISH"] == "false"
+    assert env["ANTHROPIC_API_KEY"] == "sk-ant-test"
     assert "mi-secreto" not in result.output
+    assert "sk-ant-test" not in result.output
 
 
 def test_setup_wizard_never_replaces_existing_key_or_secret(tmp_path, monkeypatch):
@@ -53,9 +55,29 @@ def test_setup_wizard_never_replaces_existing_key_or_secret(tmp_path, monkeypatc
         "MELI_CLIENT_ID=123\nMELI_CLIENT_SECRET=viejo\nMELI_REDIRECT_URI=https://a.com/cb\nTOKEN_ENCRYPTION_KEY=clave-existente\n"
     )
     # Enter en todo: mantiene valores actuales
-    result = CliRunner().invoke(app, ["setup"], input="\n\n\n\nn\n")
+    result = CliRunner().invoke(app, ["setup"], input="\n\n\n\n\nn\n")
 
     assert result.exit_code == 0, result.output
     env = read_env(tmp_path / ".env")
     assert env["MELI_CLIENT_SECRET"] == "viejo"
     assert env["TOKEN_ENCRYPTION_KEY"] == "clave-existente"
+
+
+def test_confirm_accepts_spanish_answers():
+    import typer
+
+    from meli.prompts import confirm
+
+    app = typer.Typer()
+
+    @app.command()
+    def ask():
+        typer.echo(f"resultado={confirm('¿Seguimos?', default=False)}")
+
+    runner = CliRunner()
+    assert "resultado=True" in runner.invoke(app, input="sí\n").output
+    assert "resultado=True" in runner.invoke(app, input="S\n").output
+    assert "resultado=False" in runner.invoke(app, input="no\n").output
+    assert "resultado=False" in runner.invoke(app, input="\n").output
+    out = runner.invoke(app, input="tal vez\ns\n").output
+    assert "Respondé s (sí) o n (no)." in out and "resultado=True" in out

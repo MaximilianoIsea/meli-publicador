@@ -1,0 +1,68 @@
+"""Lectura del archivo opcional `info.txt` dentro de la carpeta de cada producto.
+
+Formato libre, una línea por dato:
+
+    estado: usado
+    cantidad: 1
+    notas: tiene un rayón chico en la tapa, incluye cargador original
+
+Las claves conocidas se normalizan; cualquier otra línea se pasa como contexto al agente.
+"""
+
+import unicodedata
+from pathlib import Path
+
+NOTES_FILENAME = "info.txt"
+
+_CONDITION_ALIASES = {
+    "nuevo": "new",
+    "nueva": "new",
+    "new": "new",
+    "sellado": "new",
+    "usado": "used",
+    "usada": "used",
+    "used": "used",
+    "reacondicionado": "refurbished",
+    "reacondicionada": "refurbished",
+    "refurbished": "refurbished",
+}
+
+
+class NotesError(ValueError):
+    pass
+
+
+def _normalize(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text.strip().lower())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def parse_notes(text: str) -> dict:
+    """Devuelve {'condition': ..., 'quantity': ..., 'extra': {...}, 'raw': texto}."""
+    result: dict = {"raw": text.strip(), "extra": {}}
+    for line in text.splitlines():
+        if ":" not in line or line.lstrip().startswith("#"):
+            continue
+        key, value = (part.strip() for part in line.split(":", 1))
+        norm_key = _normalize(key)
+        if not value:
+            continue
+        if norm_key in ("estado", "condicion", "condition"):
+            condition = _CONDITION_ALIASES.get(_normalize(value))
+            if condition is None:
+                raise NotesError(f"Estado '{value}' no reconocido en {NOTES_FILENAME}. Usá: nuevo, usado o reacondicionado.")
+            result["condition"] = condition
+        elif norm_key in ("cantidad", "stock"):
+            if not value.isdigit() or int(value) < 1:
+                raise NotesError(f"Cantidad '{value}' inválida en {NOTES_FILENAME}: tiene que ser un número entero mayor a 0.")
+            result["quantity"] = int(value)
+        else:
+            result["extra"][key] = value
+    return result
+
+
+def read_notes(folder: Path) -> dict:
+    path = folder / NOTES_FILENAME
+    if not path.exists():
+        return {}
+    return parse_notes(path.read_text(encoding="utf-8", errors="replace"))

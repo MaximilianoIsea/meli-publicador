@@ -33,6 +33,21 @@ class Settings(BaseSettings):
     oauth_state_ttl_seconds: int = 600
     token_lock_path: Path = Path("data/meli.token.lock")
 
+    # Fase 2: ingesta de carpetas y análisis por visión
+    anthropic_api_key: SecretStr = SecretStr("")
+    vision_model: str = "claude-opus-5-5"
+    vision_effort: str = "high"
+    vision_max_images: int = 10
+    ingest_settle_seconds: int = 10
+    image_blur_threshold: float = 30.0
+    min_attribute_confidence: float = 0.7
+    condition_new_min_confidence: float = 0.85
+    condition_used_min_confidence: float = 0.6
+    # Ordenar fotos sueltas en subcarpetas por producto
+    grouping_max_images: int = 80
+    grouping_min_confidence: float = 0.6
+    folder_name_max_length: int = 40
+
     auto_publish: bool = False
     price_auto_update: bool = False
     log_level: str = "INFO"

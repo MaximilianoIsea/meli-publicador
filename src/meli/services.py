@@ -1,18 +1,27 @@
 """Construcción de dependencias (un único lugar donde se cablea todo)."""
 
+import os
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 
+import anthropic
 import httpx
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from meli.agents.condition import ConditionPolicy
+from meli.agents.grouping import GroupingAgent
+from meli.agents.vision import VisionAgent
 from meli.config import Settings
 from meli.db.session import init_db, make_engine, make_session_factory
 from meli.meli_api.client import MeliClient, RateLimiter
 from meli.meli_api.crypto import TokenCipher
 from meli.meli_api.oauth import OAuthClient
 from meli.meli_api.tokens import TokenManager, TokenStore
+from meli.ingest.organizer import PhotoOrganizer
+from meli.ingest.scanner import FolderScanner
+from meli.orchestrator.analysis import ProductAnalyzer
 
 
 @dataclass
@@ -32,9 +41,7 @@ class Services:
 
 def build_services(settings: Settings, http: httpx.Client | None = None) -> Services:
     settings.require_oauth()
-    engine = make_engine(settings.database_url)
-    init_db(engine)
-    sessions = make_session_factory(engine)
+    engine, sessions = build_database(settings)
     http = http or httpx.Client(timeout=settings.http_timeout_seconds)
     store = TokenStore(sessions, TokenCipher(settings.token_encryption_key.get_secret_value()))
     tokens = TokenManager(
@@ -55,3 +62,66 @@ def build_services(settings: Settings, http: httpx.Client | None = None) -> Serv
         rate_limiter=RateLimiter(settings.http_rate_limit_per_second),
     )
     return Services(settings, engine, sessions, http, store, tokens, meli)
+
+
+def build_database(settings: Settings) -> tuple[Engine, sessionmaker[Session]]:
+    """Solo la base: escanear y analizar no requiere credenciales de Mercado Libre."""
+    engine = make_engine(settings.database_url)
+    init_db(engine)
+    return engine, make_session_factory(engine)
+
+
+def build_scanner(settings: Settings, sessions: sessionmaker[Session]) -> FolderScanner:
+    return FolderScanner(
+        sessions,
+        settings.products_dir,
+        settle_seconds=settings.ingest_settle_seconds,
+        blur_threshold=settings.image_blur_threshold,
+    )
+
+
+def has_anthropic_credentials(settings: Settings) -> bool:
+    """Misma resolución que el SDK: key en .env, variables de entorno o perfil de `ant auth login`."""
+    if settings.anthropic_api_key.get_secret_value():
+        return True
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        return True
+    config_dir = Path(os.environ.get("ANTHROPIC_CONFIG_DIR", Path.home() / ".config" / "anthropic"))
+    return config_dir.is_dir() and any(config_dir.iterdir())
+
+
+def _anthropic_client(settings: Settings) -> anthropic.Anthropic:
+    key = settings.anthropic_api_key.get_secret_value()
+    # Sin key en .env, el SDK usa ANTHROPIC_API_KEY del entorno o el perfil de `ant auth login`
+    return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+
+
+def build_organizer(settings: Settings, client: anthropic.Anthropic | None = None) -> PhotoOrganizer:
+    agent = GroupingAgent(client or _anthropic_client(settings), model=settings.vision_model, effort=settings.vision_effort)
+    return PhotoOrganizer(
+        settings.products_dir,
+        agent,
+        settle_seconds=settings.ingest_settle_seconds,
+        max_images=settings.grouping_max_images,
+        min_confidence=settings.grouping_min_confidence,
+        name_max_length=settings.folder_name_max_length,
+    )
+
+
+def build_analyzer(
+    settings: Settings, sessions: sessionmaker[Session], client: anthropic.Anthropic | None = None
+) -> ProductAnalyzer:
+    client = client or _anthropic_client(settings)
+    agent = VisionAgent(client, model=settings.vision_model, effort=settings.vision_effort)
+    policy = ConditionPolicy(
+        new_min_confidence=settings.condition_new_min_confidence,
+        used_min_confidence=settings.condition_used_min_confidence,
+    )
+    return ProductAnalyzer(
+        sessions,
+        settings.products_dir,
+        agent,
+        policy,
+        max_images=settings.vision_max_images,
+        min_attribute_confidence=settings.min_attribute_confidence,
+    )

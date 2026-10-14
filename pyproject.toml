@@ -13,6 +13,9 @@ dependencies = [
     "fastapi>=0.111",
     "uvicorn>=0.30",
     "typer>=0.12",
+    "anthropic>=1.13",
+    "pillow>=11",
+    "pillow-heif>=0.20",
 ]
 
 [project.optional-dependencies]

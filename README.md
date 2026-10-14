@@ -8,7 +8,7 @@ Análisis de viabilidad y arquitectura: [docs/VIABILIDAD_Y_ARQUITECTURA.md](docs
 | Fase | Estado |
 |---|---|
 | 1. OAuth con Mercado Libre + asistente de configuración | ✅ |
-| 2. Lectura de carpetas y análisis de imágenes | pendiente |
+| 2. Lectura de carpetas, análisis de imágenes y estado del artículo | ✅ |
 | 3. Identificación de producto | pendiente |
 | 4. Investigación de specs y precios | pendiente |
 | 5. Preview de publicación | pendiente |
@@ -27,12 +27,103 @@ Análisis de viabilidad y arquitectura: [docs/VIABILIDAD_Y_ARQUITECTURA.md](docs
    ```bash
    ./instalar.sh
    ```
-   El asistente te pide el App ID, la Secret Key y el redirect URI, genera la
-   clave de cifrado y vincula tu cuenta (tiene que ser la **administradora**,
+   El asistente te pide el App ID, la Secret Key, el redirect URI y la API key
+   de Anthropic (para analizar las fotos), genera la clave de cifrado y vincula tu cuenta (tiene que ser la **administradora**,
    no un colaborador). Al final muestra si tu cuenta publica con el modelo
    **User Products** o con el modelo legacy.
 
 Para volver a configurar en cualquier momento: `./meli setup`.
+
+## Cómo cargar productos
+
+**La forma más fácil:** tirá todas las fotos juntas en `productos/`, aunque sean de
+varios productos, y corré `./meli process`. La IA detecta cuántos productos distintos
+hay, qué fotos son de cada uno (1, 2 o las que sean) y te propone una carpeta por
+producto con un nombre corto armado con marca y modelo (por ejemplo,
+`sony_wh-1000xm5`). Te muestra el plan y, si confirmás, mueve las fotos:
+
+```
+Se encontraron 3 producto(s) en 7 foto(s):
+  → sony_wh-1000xm5/  (3 foto(s)) Auriculares Sony negros
+  → zapatillas_nike/  (2 foto(s)) Zapatillas Nike blancas
+  → termo_stanley/  (1 foto(s), 3 unidades) Termos Stanley verdes sellados
+  → _revisar/  (1 foto(s) para que las ubiques vos)
+¿Muevo las fotos así? [S/n]
+```
+
+- Si hay varias unidades **nuevas e iguales**, quedan en una sola carpeta y se anota
+  la cantidad en `info.txt`. Si son **usadas** y se distinguen entre sí, van en
+  carpetas separadas, porque cada una tiene su propio estado.
+- Las fotos dudosas van a `_revisar/` en lugar de adivinar.
+- Nada se pisa: si un nombre ya existe, se agrega `_2`. Cada movimiento queda
+  registrado en `productos/_historial_organizar.txt`.
+- Si una carpeta ya existente mezcla productos: `./meli organize <carpeta>`.
+
+**Si preferís ordenarlas vos:** creá **una carpeta por producto** dentro de
+`productos/` y poné ahí las fotos (`.jpg`, `.png`, `.webp` o `.heic` del iPhone):
+   ```
+   productos/
+   ├── auriculares_sony/
+   │   ├── frente.jpg
+   │   ├── dorso.jpg
+   │   ├── caja.jpg
+   │   └── info.txt        ← opcional
+   └── zapatillas/
+       └── ...
+   ```
+2. Corré:
+   ```bash
+   ./meli process
+   ```
+   Detecta las carpetas nuevas, revisa la calidad de las fotos y las analiza con IA.
+3. Mirá el resultado con `./meli products` y el detalle con `./meli show <número>`.
+
+### `info.txt` (opcional)
+
+Sirve para decir lo que las fotos no muestran. Una línea por dato:
+
+```
+estado: usado
+cantidad: 1
+notas: funciona perfecto, la batería dura unas 20 horas
+```
+
+`estado` acepta `nuevo`, `usado` o `reacondicionado`. Si lo indicás, manda tu
+declaración. Si las fotos la contradicen (por ejemplo, declarás "nuevo" y se ve
+desgaste), el producto queda marcado para revisión.
+
+### Estado del artículo
+
+La IA clasifica cada producto como **Nuevo**, **Usado** o **Reacondicionado**,
+los mismos estados que admite Mercado Libre. Además le asigna un estado estético
+(sin uso, como nuevo, muy bueno, bueno, aceptable o con fallas) y detalla los
+defectos visibles con la foto donde se ven. Para no publicar nada engañoso:
+
+- **Nuevo** desde las fotos solo se acepta si se ve la **caja sellada**. Si no,
+  pide que lo confirmes en `info.txt`.
+- **Reacondicionado** nunca se asume por fotos: tenés que confirmarlo. Mercado
+  Libre exige además 90 días de garantía o más.
+- Los defectos graves siempre quedan para revisión, porque tienen que figurar en la descripción.
+- Si la marca o el modelo no se pueden leer con seguridad, también queda para revisión.
+
+### Qué se revisa en cada foto
+
+| Aviso | Qué significa |
+|---|---|
+| Menos de 500 px | Mercado Libre no la acepta: la foto se descarta |
+| Menos de 1200 px | Se acepta, pero no permite zoom |
+| Parece desenfocada | Conviene repetirla |
+| Foto repetida | Es igual a otra de la carpeta: se descarta |
+| Más de 10 MB | Se recomprime al publicar |
+
+### Otras reglas
+
+- Las carpetas que empiezan con `_` se ignoran: sirven para archivar.
+- Una carpeta con exactamente las mismas fotos que otra se marca como **duplicado** y no se analiza.
+- Si renombrás una carpeta, el producto se conserva y no se vuelve a analizar.
+- Si agregás fotos o cambiás `info.txt`, el producto se vuelve a analizar.
+- Las fotos que se están copiando se esperan unos segundos antes de procesarlas.
+- Cada análisis cuesta unos centavos de dólar de API de Anthropic, con hasta 10 fotos por producto.
 
 ## Comandos
 
@@ -41,6 +132,12 @@ Todos se ejecutan como `./meli <comando>`.
 | Comando | Qué hace |
 |---|---|
 | `meli setup` | Asistente de configuración (credenciales + vinculación) |
+| `meli process` | Ordena las fotos sueltas, escanea `productos/` y analiza lo pendiente (`--si` no pide confirmación) |
+| `meli organize [carpeta]` | Agrupa fotos sueltas (o una carpeta mezclada) en una subcarpeta por producto |
+| `meli scan` | Solo escanea (detecta carpetas y fotos nuevas, sin IA) |
+| `meli analyze [números]` | Analiza los pendientes, o los indicados (`--reintentar` incluye los que fallaron) |
+| `meli products` | Lista los productos y su estado |
+| `meli show <número>` | Detalle: fotos, datos detectados con confianza y estado del artículo |
 | `meli auth login` | Vincula la cuenta (flujo manual: pegás la URL de redirección) |
 | `meli auth status` | Muestra el usuario vinculado y el vencimiento del token |
 | `meli auth refresh` | Fuerza la renovación del token |
