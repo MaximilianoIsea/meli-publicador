@@ -10,6 +10,7 @@ from meli.logging_setup import JsonFormatter, redact
 from meli.meli_api.crypto import TokenCipher
 
 
+@pytest.mark.smoke
 def test_tokens_are_encrypted_at_rest(store, linked):
     with store._sessions() as session:
         raw = session.execute(text("SELECT access_token_enc, refresh_token_enc FROM oauth_tokens")).one()

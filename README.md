@@ -1,5 +1,7 @@
 # Meli Publicador
 
+[![CI](https://github.com/MaximilianoIsea/meli-publicador/actions/workflows/ci.yml/badge.svg)](https://github.com/MaximilianoIsea/meli-publicador/actions/workflows/ci.yml)
+
 Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpetas.
 
 | Documento | Para qué |
@@ -167,8 +169,29 @@ HTTPS), el login también funciona desde el navegador en `/auth/login`.
 ## Tests
 
 ```bash
-.venv/bin/pytest
+.venv/bin/pytest            # suite completa
+.venv/bin/pytest -m smoke   # smoke suite: flujos críticos en segundos
 ```
+
+Ningún test usa red ni credenciales: las APIs de Mercado Libre y de Anthropic están
+simuladas, así que no se gasta nada.
+
+La **smoke suite** (`-m smoke`) corre el CLI real como proceso y verifica las invariantes
+que nunca se pueden romper:
+- no duplicar publicaciones ante errores;
+- rotación del refresh token y tokens cifrados;
+- "nuevo" solo con caja sellada y "reacondicionado" nunca por fotos;
+- cada foto en un solo grupo y nunca pisar archivos;
+- prompts documentados iguales a los del código.
+
+### CI (GitHub Actions)
+
+`.github/workflows/ci.yml` corre en cada push y pull request:
+
+1. **Smoke tests** (Python 3.13). Si fallan, se corta ahí.
+2. **Suite completa** en Python 3.12 y 3.13.
+
+No necesita secretos. Si llega un commit nuevo a la misma rama, la corrida anterior se cancela.
 
 ## Recrear el proyecto
 

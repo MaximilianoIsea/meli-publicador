@@ -34,3 +34,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "--strict-markers"
+markers = [
+    "smoke: tests rápidos de los flujos críticos; el CI los corre primero (pytest -m smoke)",
+]

@@ -14,6 +14,7 @@ def test_sealed_box_with_high_confidence_is_new():
     assert not d.needs_review
 
 
+@pytest.mark.smoke
 def test_pristine_but_unsealed_is_not_assumed_new():
     d = policy.decide(assessment("new", 0.95, grade="como_nuevo", packaging="abierto_completo"), declared=None)
     assert d.condition is None
@@ -36,6 +37,7 @@ def test_used_with_low_confidence_needs_review():
     assert d.condition is None and d.needs_review
 
 
+@pytest.mark.smoke
 def test_refurbished_is_never_accepted_from_photos_alone():
     d = policy.decide(assessment("refurbished", 0.99), declared=None)
     assert d.condition is None
@@ -73,6 +75,7 @@ def test_declared_refurbished_requires_90_day_warranty():
 
 
 # --- defectos ---------------------------------------------------------------
+@pytest.mark.smoke
 def test_serious_defect_always_needs_review_and_must_be_described():
     d = policy.decide(assessment("used", 0.9, defects=[("pantalla rajada", "grave")]), declared="used")
     assert d.needs_review

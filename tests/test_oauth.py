@@ -69,6 +69,7 @@ def test_valid_token_is_returned_without_refresh(tokens, linked, mock_api):
     assert not route.called
 
 
+@pytest.mark.smoke
 def test_expiring_token_is_refreshed_and_rotation_persisted(tokens, linked, store, clock, mock_api):
     route = mock_api.post("/oauth/token").respond(200, json=token_response("APP_USR-new", "TG-new"))
     clock.advance(hours=5, minutes=56)  # dentro del margen de 5 minutos
@@ -82,6 +83,7 @@ def test_expiring_token_is_refreshed_and_rotation_persisted(tokens, linked, stor
     assert saved.expires_at == clock.now + timedelta(hours=6)
 
 
+@pytest.mark.smoke
 def test_force_refresh_skips_when_another_refresh_already_happened(tokens, linked, mock_api):
     route = mock_api.post("/oauth/token").respond(200, json=token_response("APP_USR-new", "TG-new"))
     tokens.force_refresh(stale_access_token="APP_USR-old-access")

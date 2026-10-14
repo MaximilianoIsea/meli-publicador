@@ -10,6 +10,7 @@ from meli.agents.vision import SYSTEM_PROMPT as VISION_PROMPT
 DOCS = Path(__file__).parent.parent / "docs"
 
 
+@pytest.mark.smoke
 @pytest.mark.parametrize("filename", ["AGENTES.md", "PROMPT_GENERICO.md"])
 def test_docs_contain_the_exact_system_prompts(filename):
     doc = (DOCS / filename).read_text(encoding="utf-8")

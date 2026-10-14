@@ -34,6 +34,7 @@ def test_gives_up_after_max_retries(client, linked, mock_api, sleeps):
     assert route.call_count == 4  # 1 intento + 3 reintentos
 
 
+@pytest.mark.smoke
 def test_post_is_not_retried_on_500_to_avoid_duplicates(client, linked, mock_api):
     route = mock_api.post("/items").respond(500)
     with pytest.raises(MeliAPIError):
@@ -65,6 +66,7 @@ def test_post_is_retried_on_429_honoring_retry_after(client, linked, mock_api, s
     assert sleeps == [7.0]
 
 
+@pytest.mark.smoke
 def test_401_refreshes_token_once_and_retries(client, linked, store, mock_api):
     mock_api.post("/oauth/token").respond(200, json=token_response("APP_USR-new", "TG-new"))
     route = mock_api.get("/users/me").mock(

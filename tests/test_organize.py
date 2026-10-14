@@ -71,6 +71,7 @@ def test_normalize_keeps_valid_grouping():
     assert result.unassigned == []
 
 
+@pytest.mark.smoke
 def test_photo_in_two_groups_goes_to_review():
     result = normalize_grouping(GroupingResult(groups=[group([1, 2]), group([2, 3])], unassigned=[]), 3)
     assert [g.image_indices for g in result.groups] == [[1], [3]]
@@ -217,6 +218,7 @@ def test_too_many_photos_asks_to_split_in_batches(root):
         organizer(root, FakeGroupingAgent(), max_images=2).plan()
 
 
+@pytest.mark.smoke
 def test_moving_never_overwrites_existing_files(root):
     (root / "sony_wh-1000xm5").mkdir(parents=True)
     make_photo(root / "sony_wh-1000xm5" / "a.jpg", seed=99)
