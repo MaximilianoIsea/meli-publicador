@@ -56,3 +56,75 @@ Drive y el sistema las procesa igual que si estuvieran en la computadora.
      aplicaciones de escritorio, `files.list` con `q` por carpeta, descargas, `changes`);
    - definir con el usuario si usa una cuenta personal o de Google Workspace, porque las apps sin
      verificar tienen límites en el consentimiento de OAuth.
+
+## 3. Puntos de mejora frente a Mercado Libre y a lo que ya tenemos (2026-10-16)
+
+Qué ofrece hoy Mercado Libre para armar una publicación: botones con IA campo por campo
+("Sugerir título", "Sugerir características", "Sugerir descripción"), datos del catálogo si se
+carga el código universal, fotos generadas con IA (la versión masiva exige reputación verde y
+ventas previas) y un puntaje de calidad (`/item/{id}/performance`, niveles Básica / Estándar /
+Profesional) que **solo existe después de publicar**. Las validaciones de calidad
+(doc "Validaciones") se aplican **al crear** el ítem: si fallan, la publicación se rechaza o
+queda con advertencias.
+
+Dónde la Fase 5 puede ser mejor:
+
+1. **Publicación lista de punta a punta, no campo por campo.** El Listing Agent arma título (o
+   `family_name`), descripción y ficha completa a partir de todo lo que ya sabemos (fotos,
+   catálogo, specs con URL verificada, estado y defectos). El vendedor revisa una vez, en lugar de
+   tocar cada botón.
+2. **Cada afirmación con su respaldo.** En la vista previa, cada dato del título y la descripción
+   muestra de dónde salió: foto N, catálogo de ML o URL de la especificación. ML no explica de
+   dónde sacan sus sugerencias.
+3. **Controles antes de publicar, no después.** Simular en código las validaciones documentadas de
+   ML y prevenir el rechazo o la moderación:
+   - **Título:**
+     - largo mínimo y máximo (`max_title_length`, `item.title.minimum_length`);
+     - género coherente con `GENDER` (`invalid.title.gender`);
+     - nada de stock, envío, cuotas, "nuevo" o "usado";
+     - marcas de terceros solo para indicar compatibilidad.
+   - **Atributos:**
+     - obligatorios y condicionales completos (`item.attributes.missing_required`,
+       `item.attribute.missing_conditional_required`, validado con
+       `POST /categories/{id}/attributes/conditional`);
+     - GTIN válido para el dominio y la marca, con `/product-identifier/validator`.
+   - **Fotos y descripción:** cantidad máxima de fotos por categoría (`max_pictures_per_item`),
+     tamaño mínimo y largo de la descripción (`max_description_length`).
+   - **Validación oficial final:** `POST /items/validate` antes del `POST /items`.
+4. **Puntaje de calidad estimado antes de publicar.** ML mide la calidad recién publicada. Se puede
+   estimar antes con lo que ya tenemos (atributos completos, cantidad y calidad de fotos, GTIN,
+   descripción) y mostrar qué falta para el nivel "Profesional". Después de publicar, se compara
+   con el puntaje real de `/item/{id}/performance` para calibrar la estimación.
+5. **Arreglos con un clic para los motivos de revisión.** Cada motivo trae una acción sugerida,
+   por ejemplo:
+   - "La categoría no admite Caja abierta" → "Publicar como Nuevo" o "como Usado";
+   - "Falta el peso" → un campo para cargarlo;
+   - "Posible mismo producto que #1" → "Sumar fotos", "Sumar stock" o "Es otro artículo".
+6. **Fotos honestas.** Usar como portada la mejor foto propia (la más nítida, sin avisos) y,
+   opcionalmente, fondo blanco y recorte que no tapen defectos. La foto del defecto queda en la
+   galería y la descripción la referencia. ML genera fotos con IA que pueden no ser fieles al
+   artículo, sobre todo en usados.
+7. **Clásica o Premium, con números.** Calcular con `listing_prices` cuánto recibís en cada tipo de
+   publicación (Premium cobra más, pero ofrece cuotas sin interés) y recomendar uno según el precio y
+   el margen.
+8. **Aprobación por lote.** Aprobar o rechazar varios productos a la vez, con filtros (todos los
+   que no tienen motivos de revisión, todos los de una categoría). En ML se publica de a uno.
+9. **Edición con recálculo en vivo.** Al editar precio, título o tipo de publicación se recalculan
+   comisión, recibís, margen y controles. Cada aprobación queda registrada (qué se aprobó, cuándo y
+   con qué datos), como auditoría.
+10. **Sin duplicados en ML.** Antes de publicar, buscar en tus publicaciones activas si ya existe el
+    mismo producto (por SKU determinístico y por `catalog_product_id`) y ofrecer "sumar stock" en
+    lugar de crear otra publicación. Esto va junto con el reconocimiento de productos existentes de
+    la Fase 4.
+11. **Modelo User Products automático.** Según el tag `user_product_seller` de la cuenta, armar el
+    payload con `family_name` y sin `title`, o al revés, sin que el vendedor tenga que saberlo.
+12. **Vista previa también desde el celular.** La UI web es responsive, así se puede aprobar desde
+    el teléfono, sobre todo si las fotos se suben desde Drive.
+
+Pendientes de lo que ya tenemos, que conviene cerrar en esta fase:
+- Probar todo con **fotos reales** y la cuenta vinculada (nada de lo que usa IA o token corrió
+  todavía con datos reales).
+- Armar un **set de evaluación** con productos reales: identificación correcta, estado correcto y
+  precio frente al de venta real y a la referencia de ML. Sin eso no se puede afirmar que el agente
+  es mejor.
+- Ajustar los factores de valuación por estado con ventas reales.
