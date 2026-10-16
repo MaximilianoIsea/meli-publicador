@@ -1,9 +1,17 @@
-"""App web. Fase 1: login OAuth y callback. Fases siguientes: preview y dashboard."""
+"""App web. Fase 1: login OAuth y callback. Fases siguientes: preview y dashboard.
 
+Seguridad: el redirect URI tiene que ser una URL pública, así que el servidor suele quedar
+expuesto (por ejemplo, con un túnel). Por eso:
+- iniciar el login y ver el estado requiere el link secreto que imprime `meli serve`;
+- el callback nunca reemplaza una cuenta ya vinculada por otra (eso solo se hace desde el CLI).
+"""
+
+import os
+import secrets
 from contextlib import asynccontextmanager
 from html import escape
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from meli.config import get_settings
@@ -12,7 +20,12 @@ from meli.logging_setup import setup_logging
 from meli.services import Services, build_services
 
 
-def create_app(services: Services | None = None) -> FastAPI:
+LOGIN_SECRET_ENV = "MELI_WEB_LOGIN_SECRET"
+
+
+def create_app(services: Services | None = None, login_secret: str | None = None) -> FastAPI:
+    secret = login_secret or os.environ.get(LOGIN_SECRET_ENV) or secrets.token_urlsafe(24)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if services is None:
@@ -30,12 +43,17 @@ def create_app(services: Services | None = None) -> FastAPI:
     def svc(request: Request) -> Services:
         return request.app.state.services
 
+    def require_secret(k: str | None) -> None:
+        if not k or not secrets.compare_digest(k, secret):
+            raise HTTPException(403, "Usá el link que imprime `meli serve`.")
+
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok"}
 
     @app.get("/auth/login")
-    def login(request: Request) -> RedirectResponse:
+    def login(request: Request, k: str | None = None) -> RedirectResponse:
+        require_secret(k)
         return RedirectResponse(svc(request).tokens.start_authorization())
 
     # Esta ruta solo se usa si MELI_REDIRECT_URI apunta a este servidor.
@@ -44,13 +62,14 @@ def create_app(services: Services | None = None) -> FastAPI:
         if error or not code:
             return _page("No se completó la autorización", escape(error or "Falta el parámetro code."), 400)
         try:
-            tokens = svc(request).tokens.complete_authorization(code, state)
+            tokens = svc(request).tokens.complete_authorization(code, state, allow_account_change=False)
         except MeliError as exc:
             return _page("Error de autorización", escape(str(exc)), 400)
         return _page("Cuenta vinculada", f"Usuario de Mercado Libre: {tokens.user_id}. Ya podés cerrar esta pestaña.")
 
     @app.get("/auth/status")
-    def status(request: Request) -> dict:
+    def status(request: Request, k: str | None = None) -> dict:
+        require_secret(k)
         tokens = svc(request).tokens.current()
         if tokens is None:
             return {"linked": False}

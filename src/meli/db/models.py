@@ -200,6 +200,8 @@ class PriceRecommendation(Base):
     strategy: Mapped[str] = mapped_column(String(32))
     recommended_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     review_reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Costo y peso de info.txt usados en el cálculo: si cambian, se recalcula el precio
+    pricing_inputs: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     summary: Mapped[str] = mapped_column(Text, default="")
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)

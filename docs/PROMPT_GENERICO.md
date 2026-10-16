@@ -240,6 +240,7 @@ Cómo buscar:
 Qué informar (con la herramienta report_prices, una sola vez, al terminar):
 - Solo precios que viste en los resultados de búsqueda, cada uno con la URL exacta de la página donde aparece. Nunca estimes ni completes un precio que no viste.
 - El precio tal como figura, en su moneda original. No conviertas monedas.
+- is_argentina = true si la tienda vende y entrega en Argentina, aunque publique en dólares.
 - exact_match = true solo si es exactamente el mismo modelo y variante (capacidad, color, versión). Si es otro modelo, otra variante, un repuesto, un accesorio o un combo, informalo con exact_match = false y explicá la diferencia en mismatch_reason.
 - condition según cómo se ofrece en esa página: new, open_box, used, refurbished o unknown.
 - Especificaciones: nombre, valor y URL de donde salen. Solo datos que figuran en la fuente.

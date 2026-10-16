@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from meli.db.models import OAuthState, OAuthToken, utcnow
 from meli.db.session import as_utc
-from meli.errors import InvalidGrantError, InvalidStateError, ReauthorizationRequired
+from meli.errors import InvalidGrantError, InvalidStateError, OAuthError, ReauthorizationRequired
 from meli.meli_api.crypto import TokenCipher
 from meli.meli_api.oauth import OAuthClient, TokenSet, generate_pkce_pair
 
@@ -115,6 +115,7 @@ class TokenManager:
         self._state_ttl = state_ttl
         self._clock = clock
         self._lock = threading.Lock()
+        self._cached: TokenSet | None = None
         self._lock_path = lock_path
 
     def start_authorization(self) -> str:
@@ -122,19 +123,33 @@ class TokenManager:
         state = self._store.create_state(verifier, self._state_ttl, self._clock())
         return self._oauth.authorization_url(state, challenge)
 
-    def complete_authorization(self, code: str, state: str | None) -> TokenSet:
+    def complete_authorization(self, code: str, state: str | None, allow_account_change: bool = True) -> TokenSet:
+        """`allow_account_change=False` (callback web): nunca reemplaza una cuenta ya vinculada."""
         if not state:
             raise InvalidStateError("Falta el parámetro state en la redirección.")
         verifier = self._store.consume_state(state, self._state_ttl, self._clock())
         tokens = self._oauth.exchange_code(code, verifier, self._clock())
+        current = self._store.load()
+        if not allow_account_change and current is not None and current.user_id != tokens.user_id:
+            raise OAuthError(
+                f"Ya hay otra cuenta de Mercado Libre vinculada (usuario {current.user_id}). "
+                "Para cambiarla corré `meli auth logout` y después `meli auth login`."
+            )
         self._store.save(tokens)
+        self._cached = tokens
         return tokens
 
     def current(self) -> TokenSet | None:
         return self._store.load()
 
     def get_access_token(self) -> str:
+        # Caché en memoria: evita leer la base y descifrar en cada request mientras el token
+        # siga vigente. Un 401 llama a force_refresh, que relee la base.
+        cached = self._cached
+        if cached is not None and cached.expires_at - self._margin > self._clock():
+            return cached.access_token
         tokens = self._store.load()
+        self._cached = tokens
         if tokens is None:
             raise ReauthorizationRequired("No hay cuenta vinculada. Corré `meli auth login`.")
         if tokens.expires_at - self._margin > self._clock():
@@ -160,13 +175,21 @@ class TokenManager:
                 latest = self._store.load()
                 if latest is not None and latest.refresh_token != tokens.refresh_token:
                     log.info("access_token_refreshed_elsewhere", extra={"user_id": latest.user_id})
+                    self._cached = latest
                     return latest.access_token
                 log.error("refresh_token_invalid", extra={"user_id": tokens.user_id})
                 raise ReauthorizationRequired(
                     "El refresh_token ya no es válido (venció, se revocó o cambió la contraseña). "
                     "Corré `meli auth login`."
                 ) from exc
+            except OAuthError as exc:
+                # El refresh_token es de un solo uso: si ML lo procesó antes de que se cortara la red,
+                # el nuevo se perdió y no hay forma de recuperarlo. Se explica qué hacer.
+                raise OAuthError(
+                    f"{exc} Probá de nuevo; si después pide volver a vincular la cuenta, corré `meli auth login`."
+                ) from exc
             self._store.save(new_tokens)
+            self._cached = new_tokens
             log.info("access_token_refreshed", extra={"user_id": new_tokens.user_id})
             return new_tokens.access_token
 

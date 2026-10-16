@@ -205,7 +205,7 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli auth logout` | Borra los tokens locales |
 | `meli whoami` | `GET /users/me` |
 | `meli create-test-user` | Crea un usuario de test (ML no tiene sandbox) |
-| `meli serve` | App web: `/auth/login`, `/auth/callback`, `/auth/status` |
+| `meli serve` | App web para vincular la cuenta desde el navegador. Imprime un link secreto: sin él no se puede iniciar el login, y el callback nunca reemplaza una cuenta ya vinculada |
 
 Si `MELI_REDIRECT_URI` apunta a `meli serve` (por ejemplo, detrás de un túnel
 HTTPS), el login también funciona desde el navegador en `/auth/login`.

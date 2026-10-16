@@ -13,6 +13,7 @@ from meli.agents.schemas import VisionResult
 from meli.catalog.client import CatalogClient
 from meli.db.models import CatalogIdentification, PriceRecommendation, Product, ProductStatus, ResearchSource, VisionAnalysis
 from meli.errors import MeliAPIError
+from meli.ingest.notes import pricing_inputs
 from meli.pricing.engine import STRATEGY_LABELS, Observation, PricingInput, ars, calculate
 from meli.pricing.exchange import ExchangeRateError, MepRateProvider
 from meli.pricing.fees import FeeCalculator
@@ -60,19 +61,23 @@ class ProductPricer:
         self._min_confidence = min_attribute_confidence
 
     def pending_ids(self) -> list[int]:
-        """Identificados (en su versión actual) con estado decidido y sin precio calculado."""
+        """Identificados (en su versión actual) con estado decidido y sin precio calculado,
+        o con precio calculado para otro costo o peso."""
         with self._sessions() as session:
             products = session.scalars(
                 select(Product)
-                .where(Product.status.in_([ProductStatus.IDENTIFIED, ProductStatus.NEEDS_REVIEW]))
+                .where(Product.status.in_([ProductStatus.IDENTIFIED, ProductStatus.NEEDS_REVIEW, ProductStatus.PRICED]))
                 .where(Product.condition.is_not(None))
                 .order_by(Product.id)
             )
-            return [
-                p.id for p in products
-                if any(i.fingerprint == p.fingerprint for i in p.identifications)
-                and not any(r.fingerprint == p.fingerprint for r in p.price_recommendations)
-            ]
+            pending = []
+            for p in products:
+                if not any(i.fingerprint == p.fingerprint for i in p.identifications):
+                    continue
+                current = [r for r in p.price_recommendations if r.fingerprint == p.fingerprint]
+                if not current or current[-1].pricing_inputs != pricing_inputs(p.seller_notes or {}):
+                    pending.append(p.id)
+            return pending
 
     def price(self, product_id: int) -> PricingReport:
         with self._sessions() as session:
@@ -114,6 +119,7 @@ class ProductPricer:
             Observation(
                 source=f.source, url=f.url, price=f.price, currency=f.currency, condition=f.condition,
                 exact_match=f.exact_match, product_title=f.product_title, mismatch_reason=f.mismatch_reason,
+                local=f.is_argentina,
                 verified=normalize_url(f.url) in research.search_urls,
             )
             for f in research.report.observations
@@ -169,6 +175,7 @@ class ProductPricer:
                 exchange_rate=usd.to_dict() if usd else None, specs=verified_specs,
                 steps=calc.steps + steps_extra, strategies=strategies, strategy=self._strategy,
                 recommended_price=chosen["price"] if chosen else None, review_reasons=reasons,
+                pricing_inputs=pricing_inputs(notes),
                 summary=research.report.summary, input_tokens=research.input_tokens, output_tokens=research.output_tokens,
             )
             rec.sources = [

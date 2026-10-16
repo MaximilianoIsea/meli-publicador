@@ -21,15 +21,15 @@ MEP = ExchangeRate("USD", 1536.0, "dolarapi.com (dólar bolsa / MEP, venta)", "2
 
 FINDINGS = [
     {"source": "Tienda A", "url": "https://tienda-a.example/xm5", "product_title": "Sony WH-1000XM5", "price": 699999,
-     "currency": "ARS", "condition": "new", "exact_match": True, "mismatch_reason": None},
+     "currency": "ARS", "is_argentina": True, "condition": "new", "exact_match": True, "mismatch_reason": None},
     {"source": "Tienda B", "url": "https://tienda-b.example/xm5", "product_title": "Sony WH-1000XM5", "price": 649000,
-     "currency": "ARS", "condition": "new", "exact_match": True, "mismatch_reason": None},
+     "currency": "ARS", "is_argentina": True, "condition": "new", "exact_match": True, "mismatch_reason": None},
     {"source": "Tienda C", "url": "https://tienda-c.example/xm4", "product_title": "Sony WH-1000XM4", "price": 289000,
-     "currency": "ARS", "condition": "new", "exact_match": False, "mismatch_reason": "Es el modelo anterior"},
+     "currency": "ARS", "is_argentina": True, "condition": "new", "exact_match": False, "mismatch_reason": "Es el modelo anterior"},
     {"source": "Marketplace", "url": "https://market.example/usado", "product_title": "Sony WH-1000XM5 usado", "price": 248,
-     "currency": "USD", "condition": "used", "exact_match": True, "mismatch_reason": None},
+     "currency": "USD", "is_argentina": False, "condition": "used", "exact_match": True, "mismatch_reason": None},
     {"source": "Inventada", "url": "https://inventada.example/x", "product_title": "Sony WH-1000XM5", "price": 1000,
-     "currency": "ARS", "condition": "new", "exact_match": True, "mismatch_reason": None},
+     "currency": "ARS", "is_argentina": True, "condition": "new", "exact_match": True, "mismatch_reason": None},
 ]
 
 

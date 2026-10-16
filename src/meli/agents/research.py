@@ -42,6 +42,7 @@ Qué informar (con la herramienta report_prices, una sola vez, al terminar):
 - Solo precios que viste en los resultados de búsqueda, cada uno con la URL exacta de la página \
 donde aparece. Nunca estimes ni completes un precio que no viste.
 - El precio tal como figura, en su moneda original. No conviertas monedas.
+- is_argentina = true si la tienda vende y entrega en Argentina, aunque publique en dólares.
 - exact_match = true solo si es exactamente el mismo modelo y variante (capacidad, color, \
 versión). Si es otro modelo, otra variante, un repuesto, un accesorio o un combo, informalo con \
 exact_match = false y explicá la diferencia en mismatch_reason.
@@ -67,13 +68,14 @@ REPORT_TOOL = {
                 "items": {
                     "type": "object",
                     "additionalProperties": False,
-                    "required": ["source", "url", "product_title", "price", "currency", "condition", "exact_match", "mismatch_reason"],
+                    "required": ["source", "url", "product_title", "price", "currency", "is_argentina", "condition", "exact_match", "mismatch_reason"],
                     "properties": {
                         "source": {"type": "string", "description": "Nombre de la tienda o sitio"},
                         "url": {"type": "string", "description": "URL exacta de la página con el precio"},
                         "product_title": {"type": "string", "description": "Título del producto tal como figura"},
                         "price": {"type": "number"},
                         "currency": {"type": "string", "enum": ["ARS", "USD", "EUR", "OTRA"]},
+                        "is_argentina": {"type": "boolean", "description": "La tienda vende y entrega en Argentina"},
                         "condition": {"type": "string", "enum": ["new", "open_box", "used", "refurbished", "unknown"]},
                         "exact_match": {"type": "boolean"},
                         "mismatch_reason": {"type": ["string", "null"]},
@@ -101,6 +103,7 @@ class PriceFinding(BaseModel):
     product_title: str
     price: float
     currency: Literal["ARS", "USD", "EUR", "OTRA"]
+    is_argentina: bool
     condition: Literal["new", "open_box", "used", "refurbished", "unknown"]
     exact_match: bool
     mismatch_reason: str | None

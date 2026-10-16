@@ -119,7 +119,9 @@ class PhotoOrganizer:
 
         result = self._agent.group(images, existing).result
         existing_folders = {p.product_id: p.folder for p in existing}
-        taken = {d.name for d in self._root.iterdir() if d.is_dir()} if self._root.exists() else set()
+        # En minúsculas: el disco de macOS (APFS) no distingue mayúsculas, así que "Sony_X" y
+        # "sony_x" son la misma carpeta y no se pueden usar los dos nombres
+        taken = {d.name.lower() for d in self._root.iterdir() if d.is_dir()} if self._root.exists() else set()
         for group in result.groups:
             files = [readable[i - 1] for i in group.image_indices]
             if group.confidence < self._min_confidence:

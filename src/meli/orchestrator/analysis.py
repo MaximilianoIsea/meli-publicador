@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from PIL import UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -76,7 +77,11 @@ class ProductAnalyzer:
             path = self._root / folder / name
             if not path.exists():
                 raise AgentError(f"Falta la foto {name}: la carpeta cambió. Corré ./meli scan de nuevo.")
-            images.append(prepare_for_vision(path))
+            try:
+                images.append(prepare_for_vision(path))
+            except (UnidentifiedImageError, OSError, ValueError) as exc:
+                # La foto cambió o se dañó después del escaneo: error de este producto, no del lote
+                raise AgentError(f"No se pudo abrir la foto {name}: reemplazala o borrala y corré ./meli scan.") from exc
         return images
 
     def _save_error(self, product_id: int, fingerprint: str, message: str) -> AnalysisReport:

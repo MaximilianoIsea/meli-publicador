@@ -20,7 +20,7 @@ FACTS = {"product_type": "Auriculares", "brand": "Sony", "model": "WH-1000XM5", 
 REPORT = {
     "observations": [
         {"source": "Tienda A", "url": "https://www.tienda-a.example/sony-wh-1000xm5/", "product_title": "Sony WH-1000XM5 Negro",
-         "price": 699999, "currency": "ARS", "condition": "new", "exact_match": True, "mismatch_reason": None},
+         "price": 699999, "currency": "ARS", "is_argentina": True, "condition": "new", "exact_match": True, "mismatch_reason": None},
     ],
     "specs": [{"name": "Batería", "value": "Hasta 30 h", "url": "https://sony.example/wh1000xm5"}],
     "summary": "Un precio local de nuevo.",

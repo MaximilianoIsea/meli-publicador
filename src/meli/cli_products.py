@@ -66,6 +66,8 @@ def _print_scan(summary: ScanSummary) -> None:
         typer.echo(f"  → renombrado:  {old} → {new}")
     for name, original in summary.duplicates:
         typer.secho(f"  = duplicado:   {name} (mismas fotos que {original}, no se analiza)", fg="magenta")
+    for name in summary.repriced:
+        typer.echo(f"  $ costo/peso:  {name} (se recalcula el precio, sin volver a analizar)")
     for name in summary.settling:
         typer.echo(f"  … copiando:    {name} (se procesa en el próximo escaneo)")
     for name, error in summary.errors:
@@ -422,6 +424,14 @@ def _print_identification(ident) -> None:
         typer.echo(f"  Pueden ser obligatorios según el resto de la publicación: {names}")
 
 
+def _money(amount: float, currency: str) -> str:
+    if currency == "ARS":
+        return ars(amount)
+    if currency == "USD":
+        return "US$ " + f"{amount:,.0f}".replace(",", ".")
+    return f"{currency} " + f"{amount:,.0f}".replace(",", ".")
+
+
 def _print_pricing(rec) -> None:
     typer.echo("\nPrecio:")
     for name, s in rec.strategies.items():
@@ -437,7 +447,7 @@ def _print_pricing(rec) -> None:
     typer.echo("  Fuentes:")
     for src in rec.sources:
         mark = "✓" if src.used else "✗"
-        original = f"US$ {src.original_price:,.0f}" if src.currency == "USD" else ars(src.original_price)
+        original = _money(src.original_price, src.currency)
         converted = f" = {ars(src.converted_price_ars)}" if src.currency != "ARS" and src.converted_price_ars else ""
         typer.echo(f"    {mark} {src.source[:40]:<40} {src.condition:<11} {original}{converted}")
         if src.url:

@@ -51,11 +51,18 @@ class Observation:
     mismatch_reason: str | None = None
     verified: bool = True  # la URL apareció en los resultados de búsqueda (o vino de la API de ML)
     official: bool = False  # proviene de la API oficial de Mercado Libre
+    local: bool | None = None  # la tienda vende en Argentina; None = deducirlo de la moneda
     # Completados por el motor
     exchange_rate: float | None = None
     price_ars: float | None = None
     used: bool = False
     discard_reason: str | None = None
+
+    @property
+    def is_local(self) -> bool:
+        if self.official:
+            return True
+        return self.local if self.local is not None else self.currency == "ARS"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -86,9 +93,10 @@ def ars(value: float) -> str:
 
 
 def round_price(value: float) -> float:
-    """Precio "terminado en 900": 399.072 -> 398.900. Para precios bajos, a múltiplos de 10."""
+    """Precio "terminado en 900" más cercano por debajo: 399.072 -> 398.900, 399.950 -> 399.900.
+    Para precios bajos, a múltiplos de 10."""
     if value >= 10_000:
-        return float(math.floor(value / 1000) * 1000 - 100)
+        return float(math.floor((value + 100) / 1000) * 1000 - 100)
     return float(max(10, math.floor(value / 10) * 10))
 
 
@@ -158,10 +166,10 @@ def calculate(data: PricingInput) -> PricingResult:
     if data.usd_rate and any(o.exchange_rate for o in obs):
         steps.append(f"Dólar MEP: {ars(data.usd_rate.rate)} por US$ 1 ({data.usd_rate.source}, {data.usd_rate.quoted_at}).")
 
-    # 3. referencia de nuevo (nuevos y caja abierta cuentan como precio de nuevo solo si son nuevos)
+    # 3. referencia de nuevo. "Local" = la tienda vende en Argentina, aunque publique en dólares.
     def pool(local: bool, conditions: tuple[str, ...]) -> list[Observation]:
         return [o for o in obs if o.price_ars and not o.discard_reason and o.condition in conditions
-                and (o.currency == "ARS") == local]
+                and o.is_local == local]
 
     def take(group: list[Observation]) -> list[float]:
         kept, out = _without_outliers([o.price_ars for o in group])
@@ -183,7 +191,18 @@ def calculate(data: PricingInput) -> PricingResult:
         reasons.append("No hay precios de nuevo en Argentina: la referencia sale de precios internacionales "
                        "convertidos, que no incluyen impuestos de importación. Revisá el precio.")
 
-    # 4. valuación por estado
+    # 4. comparables del mismo estado (solo si el artículo no es nuevo). Primero los de Argentina:
+    # los internacionales no incluyen impuestos de importación y bajarían el precio.
+    comparable: list[float] = []
+    comparable_local = False
+    label = CONDITION_LABELS.get(data.condition, data.condition)
+    if data.condition != "new":
+        comparable = take(pool(True, (data.condition,)))
+        comparable_local = bool(comparable)
+        if not comparable:
+            comparable = take(pool(False, (data.condition,)))
+
+    # 5. valuación por estado, combinada con los comparables
     base = None
     if reference_new:
         factor, notes = _condition_factor(data)
@@ -191,24 +210,24 @@ def calculate(data: PricingInput) -> PricingResult:
         if notes:
             steps.append("Valuación por estado: " + "; ".join(notes) + f" = {ars(valuation)}.")
         base = valuation
-
-        # 5. usados comparables (solo si el artículo no es nuevo)
-        if data.condition != "new":
-            comparable = take(pool(True, (data.condition,)) + pool(False, (data.condition,)))
-            if comparable:
-                evidence = statistics.median(comparable)
-                weight = 0.5 if len(comparable) >= 2 else 0.3
-                base = valuation * (1 - weight) + evidence * weight
-                steps.append(
-                    f"Artículos en estado {CONDITION_LABELS[data.condition]} comparables: mediana de {len(comparable)} = "
-                    f"{ars(evidence)}. Combinado {round((1 - weight) * 100)} % valuación + {round(weight * 100)} % "
-                    f"comparables = {ars(base)}."
-                )
-            else:
-                steps.append(
-                    f"No se encontraron artículos en estado {CONDITION_LABELS[data.condition]} comparables: "
-                    "se usa solo la valuación."
-                )
+        if comparable:
+            evidence = statistics.median(comparable)
+            weight = 0.5 if len(comparable) >= 2 else 0.3
+            base = valuation * (1 - weight) + evidence * weight
+            origin = "en Argentina" if comparable_local else "internacionales"
+            steps.append(
+                f"Artículos en estado {label} comparables {origin}: mediana de {len(comparable)} = {ars(evidence)}. "
+                f"Combinado {round((1 - weight) * 100)} % valuación + {round(weight * 100)} % comparables = {ars(base)}."
+            )
+        elif data.condition != "new":
+            steps.append(f"No se encontraron artículos en estado {label} comparables: se usa solo la valuación.")
+    elif comparable:
+        # Sin precio de nuevo, los comparables del mismo estado son la mejor evidencia disponible
+        base = statistics.median(comparable)
+        steps.append(f"Sin precios de nuevo: se usa la mediana de {len(comparable)} artículo(s) en estado {label} = {ars(base)}.")
+        reasons.append(f"No hay precios del producto nuevo: el precio sale solo de artículos en estado {label}. Revisalo.")
+        if not comparable_local:
+            reasons.append("Esos precios son internacionales y no incluyen impuestos de importación.")
     else:
         reasons.append("No se encontraron precios confiables del producto: hay que fijar el precio a mano.")
 
@@ -219,10 +238,10 @@ def calculate(data: PricingInput) -> PricingResult:
     for o in obs:
         if o.used or o.discard_reason:
             continue
-        if o.condition == "new" and o.currency != "ARS" and new_local:
+        if not o.is_local and ((o.condition == "new" and new_local) or (o.condition == data.condition and comparable_local)):
             o.discard_reason = "Hay precios en Argentina: los internacionales no se usan como referencia."
         else:
-            o.discard_reason = f"No es comparable con un artículo {CONDITION_LABELS.get(data.condition, data.condition)}."
+            o.discard_reason = f"No es comparable con un artículo {label}."
 
     used_sources = [o for o in obs if o.used]
     if base and len(used_sources) < data.min_sources:

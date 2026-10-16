@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from meli.db.models import ImageFingerprint, Product, ProductImage, ProductStatus
 from meli.ingest.images import IMAGE_EXTENSIONS, ISSUE_DUPLICATE, ImageReport, inspect_image
-from meli.ingest.notes import NOTES_FILENAME, NotesError, read_notes
+from meli.ingest.notes import NOTES_FILENAME, NotesError, pricing_inputs, read_notes
 
 log = logging.getLogger(__name__)
 
@@ -35,10 +35,31 @@ class ScanSummary:
     duplicates: list[tuple[str, str]] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     errors: list[tuple[str, str]] = field(default_factory=list)
+    repriced: list[str] = field(default_factory=list)  # solo cambió costo o peso
 
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def restored_status(product: Product) -> str:
+    """Estado que corresponde según lo ya hecho para la versión actual del producto.
+
+    Sirve cuando una carpeta vuelve a aparecer o un duplicado pasa a ser el original: se
+    recupera el avance sin repetir análisis pagos.
+    """
+    fp = product.fingerprint
+    if any(r.fingerprint == fp for r in product.price_recommendations):
+        done = ProductStatus.PRICED
+    elif any(i.fingerprint == fp for i in product.identifications):
+        done = ProductStatus.IDENTIFIED
+    elif any(a.fingerprint == fp for a in product.analyses):
+        done = ProductStatus.ANALYZED
+    elif product.images and not any(img.usable for img in product.images):
+        return ProductStatus.NO_IMAGES
+    else:
+        return ProductStatus.PENDING_ANALYSIS
+    return ProductStatus.NEEDS_REVIEW if product.review_reasons else done
 
 
 class FolderScanner:
@@ -67,12 +88,21 @@ class FolderScanner:
 
         with self._sessions.begin() as session:
             for folder in folders:
-                self._scan_folder(session, folder, current_names, summary)
+                # Cada carpeta en su propio savepoint: un archivo que desaparece o no se puede
+                # leer en una carpeta no descarta lo escaneado en las demás
+                try:
+                    with session.begin_nested():
+                        self._scan_folder(session, folder, current_names, summary)
+                except OSError as exc:
+                    message = f"No se pudo leer la carpeta: {exc.strerror or exc}. Se reintenta en el próximo escaneo."
+                    summary.errors.append((folder.name, message))
+                    log.warning("scan_folder_failed", extra={"folder": folder.name, "error": type(exc).__name__})
 
             for product in session.scalars(select(Product)):
                 if product.folder_path not in current_names and product.status != ProductStatus.FOLDER_MISSING:
                     product.status = ProductStatus.FOLDER_MISSING
                     summary.missing.append(product.folder_path)
+            self._promote_orphan_duplicates(session)
 
         log.info(
             "scan_done",
@@ -97,6 +127,8 @@ class FolderScanner:
 
         stat_signature = _sha("|".join(f"{f.name}:{f.stat().st_size}:{f.stat().st_mtime_ns}" for f in tracked))
         product = session.scalars(select(Product).where(Product.folder_path == name)).first()
+        if product is not None and product.status == ProductStatus.FOLDER_MISSING:
+            product.status = restored_status(product)  # la carpeta volvió
         if product is not None and product.stat_signature == stat_signature:
             summary.unchanged.append(name)
             return
@@ -114,11 +146,15 @@ class FolderScanner:
         usable_hashes = sorted({r.sha256 for r in reports if r.usable})
         images_signature = _sha("\n".join(usable_hashes)) if usable_hashes else ""
         all_hashes = "\n".join(sorted(f"{r.filename}:{r.sha256}" for r in reports))
-        fingerprint = _sha(all_hashes + "\n" + (notes_error or notes.get("raw", "")))
+        fingerprint = _sha(all_hashes + "\n" + (notes_error or notes.get("product_text", notes.get("raw", ""))))
 
         if product is not None and product.fingerprint == fingerprint:
             product.stat_signature = stat_signature  # p. ej. se tocó la fecha de un archivo
-            summary.unchanged.append(name)
+            if pricing_inputs(notes) != pricing_inputs(product.seller_notes or {}):
+                product.seller_notes = notes  # costo o peso: se recalcula el precio, sin volver a analizar
+                summary.repriced.append(name)
+            else:
+                summary.unchanged.append(name)
             return
 
         if product is None:
@@ -128,7 +164,7 @@ class FolderScanner:
                 product.folder_path = name
                 product.stat_signature = stat_signature
                 if product.status == ProductStatus.FOLDER_MISSING:
-                    product.status = ProductStatus.PENDING_ANALYSIS
+                    product.status = restored_status(product)
                 if product.fingerprint == fingerprint:
                     return
             else:
@@ -180,6 +216,25 @@ class FolderScanner:
             return
 
         product.status = ProductStatus.PENDING_ANALYSIS
+
+    @staticmethod
+    def _promote_orphan_duplicates(session: Session) -> None:
+        """Un duplicado cuyo original ya no existe pasa a ser el producto principal."""
+        duplicates = session.scalars(select(Product).where(Product.status == ProductStatus.DUPLICATE))
+        for dup in duplicates:
+            original = session.get(Product, dup.duplicate_of_id) if dup.duplicate_of_id else None
+            if original is not None and original.status != ProductStatus.FOLDER_MISSING:
+                continue
+            other = session.scalars(
+                select(Product)
+                .where(Product.images_signature == dup.images_signature, Product.id != dup.id)
+                .where(Product.status.not_in([ProductStatus.DUPLICATE, ProductStatus.FOLDER_MISSING]))
+            ).first()
+            if other is not None:
+                dup.duplicate_of_id = other.id
+            else:
+                dup.duplicate_of_id = None
+                dup.status = restored_status(dup)
 
     def _inspect(self, files: list[Path]) -> list[ImageReport]:
         reports: list[ImageReport] = []

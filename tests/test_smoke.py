@@ -122,7 +122,8 @@ def test_web_app_health_and_login_redirect(tmp_path):
         token_encryption_key=TokenCipher.generate_key(),
         database_url=f"sqlite:///{tmp_path}/web.db",
     )
-    with TestClient(create_app(build_services(settings))) as web:
+    with TestClient(create_app(build_services(settings), login_secret="k")) as web:
         assert web.get("/health").json() == {"status": "ok"}
-        login = web.get("/auth/login", follow_redirects=False)
+        assert web.get("/auth/login", follow_redirects=False).status_code == 403
+        login = web.get("/auth/login", params={"k": "k"}, follow_redirects=False)
         assert login.headers["location"].startswith("https://auth.mercadolibre.com.ar/authorization?")

@@ -105,7 +105,10 @@ def evaluate(candidate: dict, seen: dict[str, str | None], by_gtin: bool) -> Can
             else:
                 ev.conflicts.append(f"modelo: fotos '{models[0]}' vs catálogo '{cand_models[0]}'")
         elif any(len(norm(m)) >= 4 and norm(m) in haystack for m in models):
+            # Sin atributo de modelo solo hay coincidencia de texto: "iphone13" está dentro de
+            # "iphone13pro". Nunca alcanza para "exacto": queda como probable, para confirmar.
             ev.matched.append("modelo")
+            ev.unverified.append("modelo exacto (el catálogo no tiene el atributo Modelo)")
             ev.score += 1.5
 
     color = seen.get("color")

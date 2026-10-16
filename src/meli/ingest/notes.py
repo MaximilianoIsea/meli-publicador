@@ -46,10 +46,13 @@ def _normalize(text: str) -> str:
 def parse_notes(text: str) -> dict:
     """Devuelve {'condition': ..., 'quantity': ..., 'extra': {...}, 'raw': texto}."""
     result: dict = {"raw": text.strip(), "extra": {}}
-    agent_lines = []
+    agent_lines, product_lines = [], []
     for line in text.splitlines():
-        if not _normalize(line.split(":", 1)[0]).startswith("costo"):
+        key = _normalize(line.split(":", 1)[0])
+        if not key.startswith("costo"):
             agent_lines.append(line)
+        if not key.startswith(("costo", "peso")):
+            product_lines.append(line)
         if ":" not in line or line.lstrip().startswith("#"):
             continue
         key, value = (part.strip() for part in line.split(":", 1))
@@ -79,30 +82,62 @@ def parse_notes(text: str) -> dict:
             result["extra"][key] = value
     # Lo que ven los agentes de IA: todo menos el costo, que es dato privado del vendedor
     result["agent_text"] = "\n".join(agent_lines).strip()
+    # Lo que define al producto: costo y peso solo afectan el precio, no requieren volver a analizar
+    result["product_text"] = "\n".join(product_lines).strip()
     return result
 
 
-def _parse_amount(value: str) -> float | None:
-    """'250.000', '$ 250000', '250000,50' -> número. Punto = miles; coma = decimales (formato argentino)."""
-    cleaned = value.replace("$", "").replace("ARS", "").strip().replace(".", "").replace(",", ".")
+def pricing_inputs(notes: dict) -> dict:
+    """Datos de info.txt que cambian el precio sin cambiar el producto."""
+    return {"cost": notes.get("cost"), "weight_g": notes.get("weight_g")}
+
+
+_THOUSANDS_WITH_DOTS = re.compile(r"\d{1,3}(\.\d{3})+")
+
+
+def parse_number(text: str) -> float | None:
+    """Número escrito a la argentina, sin ambigüedades peligrosas.
+
+    - '250.000' / '1.500'  -> punto de miles (grupos de exactamente 3 dígitos).
+    - '1500.50' / '1.5'    -> punto decimal (cualquier otro uso del punto).
+    - '99999,50' / '1,2'   -> coma decimal.
+    - '1.250.000,50'       -> puntos de miles y coma decimal.
+    """
+    text = text.strip()
+    if not re.fullmatch(r"[\d.,]+", text) or not any(c.isdigit() for c in text):
+        return None
+    if "," in text:
+        integer, _, decimals = text.rpartition(",")
+        if "," in integer or not decimals.isdigit():
+            return None
+        if "." in integer and not _THOUSANDS_WITH_DOTS.fullmatch(integer):
+            return None
+        text = integer.replace(".", "") + "." + decimals
+    elif _THOUSANDS_WITH_DOTS.fullmatch(text):
+        text = text.replace(".", "")
+    elif text.count(".") > 1:
+        return None
     try:
-        amount = float(cleaned)
+        return float(text)
     except ValueError:
         return None
-    return amount if amount > 0 else None
+
+
+def _parse_amount(value: str) -> float | None:
+    amount = parse_number(value.replace("$", "").replace("ARS", "").replace(" ", ""))
+    return amount if amount and amount > 0 else None
 
 
 def _parse_weight(value: str) -> int | None:
     match = re.fullmatch(r"\s*([\d.,]+)\s*(kg|kgs|kilos?|g|gr|grs|gramos?)?\s*", value.lower())
     if not match:
         return None
-    try:
-        number = float(match.group(1).replace(",", "."))
-    except ValueError:
+    number = parse_number(match.group(1))
+    if number is None:
         return None
     unit = match.group(2) or "g"
     grams = number * 1000 if unit.startswith("k") else number
-    return round(grams) if grams > 0 else None
+    return round(grams) if grams >= 1 else None
 
 
 def read_notes(folder: Path) -> dict:

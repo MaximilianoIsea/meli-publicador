@@ -224,8 +224,17 @@ def create_test_user() -> None:
 @app.command()
 def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Levanta la app web (callback OAuth, y más adelante el preview)."""
+    import os
+    import secrets
+
     import uvicorn
 
+    from meli.web.app import LOGIN_SECRET_ENV
+
+    secret = secrets.token_urlsafe(24)
+    os.environ[LOGIN_SECRET_ENV] = secret  # la app lo lee al crearse, en este mismo proceso
+    typer.echo(f"Para vincular la cuenta desde el navegador abrí: http://{host}:{port}/auth/login?k={secret}")
+    typer.echo("(el link es secreto y cambia cada vez que corrés `meli serve`)")
     uvicorn.run("meli.web.app:app", host=host, port=port)
 
 
