@@ -13,7 +13,7 @@ pueden recrear iguales. La versión comentada está en `docs/AGENTES.md`.
 ## Parámetros
 
 - País / sitio de Mercado Libre: **Argentina (MLA)**, dominio `mercadolibre.com.ar`, moneda `ARS`
-- Carpeta vigilada: `productos/` (una subcarpeta por producto)
+- Carpeta vigilada: `productos/` (una subcarpeta por producto) y, opcionalmente, una carpeta de **Google Drive** sincronizada a una copia local (Fase 5)
 - Idioma de títulos y descripciones: **español rioplatense**
 - Lenguaje: **Python 3.12+**
 - Modelo de IA para visión y redacción: **Claude** (API de Anthropic)
@@ -331,7 +331,7 @@ httpx y APScheduler dentro del proceso. Docker opcional.
    2. Carpetas, control de calidad de fotos, orden automático de fotos sueltas (Grouping Agent), identificación por visión y estado del artículo (Vision Agent + política).
    3. Confirmación del producto contra el catálogo y la categoría de ML (Catalog Matcher).
    4. Investigación y pricing (Research Agent + Pricing Engine), con reconocimiento de productos existentes.
-   5. Preview.
+   5. Preview y aprobación, y fotos desde Google Drive: OAuth de Google con el token cifrado, carpeta indicada por link, solo lectura salvo que el orden automático deba mover archivos en Drive, sincronización incremental (`md5Checksum` / `modifiedTime`) a una copia local que procesa el mismo pipeline, y nunca borrar nada en Drive.
    6. Publicación.
    7. Detección automática.
    8. Monitoreo de precios.

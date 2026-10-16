@@ -124,7 +124,7 @@ def test_sources_are_stored_with_status_and_reason(sessions, root):  # noqa: F81
     assert "no apareció" in sources["Inventada"].discard_reason
     usd = sources["Marketplace"]
     assert (usd.currency, usd.exchange_rate, usd.converted_price_ars) == ("USD", 1536, 248 * 1536)
-    assert sources["Catálogo de Mercado Libre: precio ganador (API oficial)"].original_price == 640000
+    assert sources["Catálogo de ML: precio ganador (API)"].original_price == 640000
 
 
 def test_weight_goes_to_fees_and_specs_are_kept_when_verified(sessions, root):  # noqa: F811

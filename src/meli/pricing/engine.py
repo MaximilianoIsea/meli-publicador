@@ -200,12 +200,15 @@ def calculate(data: PricingInput) -> PricingResult:
                 weight = 0.5 if len(comparable) >= 2 else 0.3
                 base = valuation * (1 - weight) + evidence * weight
                 steps.append(
-                    f"{CONDITION_LABELS[data.condition].capitalize()}s comparables: mediana de {len(comparable)} = "
+                    f"Artículos en estado {CONDITION_LABELS[data.condition]} comparables: mediana de {len(comparable)} = "
                     f"{ars(evidence)}. Combinado {round((1 - weight) * 100)} % valuación + {round(weight * 100)} % "
                     f"comparables = {ars(base)}."
                 )
             else:
-                steps.append(f"No se encontraron {CONDITION_LABELS[data.condition]}s comparables: se usa solo la valuación.")
+                steps.append(
+                    f"No se encontraron artículos en estado {CONDITION_LABELS[data.condition]} comparables: "
+                    "se usa solo la valuación."
+                )
     else:
         reasons.append("No se encontraron precios confiables del producto: hay que fijar el precio a mano.")
 

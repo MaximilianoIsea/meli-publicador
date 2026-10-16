@@ -9,6 +9,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | [docs/VIABILIDAD_Y_ARQUITECTURA.md](docs/VIABILIDAD_Y_ARQUITECTURA.md) | Qué permite la API de Mercado Libre, arquitectura y estructura de carpetas |
 | [docs/AGENTES.md](docs/AGENTES.md) | Cada agente de IA: prompt exacto, qué devuelve y qué reglas deciden sobre su resultado |
 | [docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) | Prompt autosuficiente para recrear el proyecto y sus agentes desde cero |
+| [docs/PLAN_FASE5.md](docs/PLAN_FASE5.md) | Plan de la Fase 5: vista previa, aprobación y fotos desde Google Drive |
 | [docs/ANALISIS_COMPETITIVO_FASE4.md](docs/ANALISIS_COMPETITIVO_FASE4.md) | Comparación con las herramientas de Mercado Libre y diseño de la Fase 4 |
 
 ## Estado
@@ -19,7 +20,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 2. Carpetas, orden de fotos sueltas, identificación por visión y estado del artículo | ✅ |
 | 3. Confirmación del producto contra el catálogo y la categoría de Mercado Libre | ✅ |
 | 4. Investigación de precios, precio recomendado y reconocimiento de productos existentes | ✅ |
-| 5. Preview de publicación | pendiente |
+| 5. Preview de publicación y fotos desde Google Drive ([plan](docs/PLAN_FASE5.md)) | pendiente |
 | 6. Publicación por API | pendiente |
 | 7. Detección automática de carpetas nuevas | pendiente |
 | 8-9. Monitoreo y actualización | pendiente |

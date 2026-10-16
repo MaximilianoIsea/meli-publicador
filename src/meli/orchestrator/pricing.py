@@ -199,7 +199,7 @@ class ProductPricer:
         if not winner or not winner.get("price"):
             return None
         return Observation(
-            source="Catálogo de Mercado Libre: precio ganador (API oficial)", url=None,
+            source="Catálogo de ML: precio ganador (API)", url=None,
             price=float(winner["price"]), currency=winner.get("currency_id", "ARS"),
             condition=winner.get("condition", "new"), exact_match=True, official=True,
             product_title=f"Producto de catálogo {catalog_product_id}",

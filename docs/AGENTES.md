@@ -407,6 +407,8 @@ Todo queda guardado:
 
 ## 6. Agentes pendientes (contrato previsto)
 
+- **Fotos desde Google Drive (Fase 5):** no es un agente. Es una fuente de fotos que se
+  sincroniza a una copia local, así los agentes funcionan igual. Ver `docs/PLAN_FASE5.md`.
 - **Listing Agent (Fase 5):** redacta el título (o el `family_name` en el modelo User Products)
   y la descripción solo con datos verificados, e incluye los defectos que exige la política
   de estado. El payload y su validación contra los atributos de la categoría son código.
