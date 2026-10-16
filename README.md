@@ -18,7 +18,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 1. OAuth con Mercado Libre + asistente de configuración | ✅ |
 | 2. Carpetas, orden de fotos sueltas, identificación por visión y estado del artículo | ✅ |
 | 3. Confirmación del producto contra el catálogo y la categoría de Mercado Libre | ✅ |
-| 4. Investigación de specs y precios | pendiente |
+| 4. Investigación de precios, precio recomendado y reconocimiento de productos existentes | ✅ |
 | 5. Preview de publicación | pendiente |
 | 6. Publicación por API | pendiente |
 | 7. Detección automática de carpetas nuevas | pendiente |
@@ -93,8 +93,13 @@ Sirve para decir lo que las fotos no muestran. Una línea por dato:
 ```
 estado: usado
 cantidad: 1
+costo: 250000
+peso: 800 g
 notas: funciona perfecto, la batería dura unas 20 horas
 ```
+
+- `costo` (opcional): lo que te costó. Se usa para mostrarte tu margen y **nunca se envía a la IA**.
+- `peso` (opcional): peso con embalaje. Mercado Libre lo usa para calcular el cargo fijo exacto.
 
 `estado` acepta `nuevo`, `caja abierta`, `usado` o `reacondicionado`. Si lo indicás, manda tu
 declaración. Si las fotos la contradicen (por ejemplo, declarás "nuevo" y se ve
@@ -136,6 +141,29 @@ Con la cuenta vinculada, `./meli process` (o `./meli identify`) confirma cada pr
 `./meli show <número>` muestra la categoría, el producto del catálogo y cada atributo
 con su origen (catálogo, fotos o estado).
 
+### Precio recomendado (Fase 4)
+
+`./meli process` (o `./meli price`) investiga cada producto identificado:
+
+1. **Busca precios en la web** con la búsqueda de Claude: fabricante y tiendas argentinas
+   primero, marketplaces internacionales como respaldo. No mira Mercado Libre por la web: el
+   precio dentro de Mercado Libre entra por la API oficial (precio ganador del catálogo).
+2. **Verifica cada precio:** se descarta si la URL no apareció en la búsqueda, si es otra
+   variante o si es un valor atípico. Cada descarte queda con su motivo.
+3. **Pasa a pesos con el dólar MEP del día** y guarda la cotización usada.
+4. **Valúa tu artículo según su estado:** nuevo, caja abierta, usado (por estado estético y
+   defectos) o reacondicionado.
+5. **Calcula cuánto recibís:** comisión real de Mercado Libre para esa categoría y tipo de
+   publicación, menos el envío estimado si lo configurás. Si cargaste `costo:`, también tu margen.
+6. **Propone tres precios** (vender rápido, equilibrado o mejor precio) con la explicación paso a paso.
+
+`./meli show <número>` muestra el precio, cuánto recibís, el cálculo y cada fuente, usada o descartada.
+
+Si unas fotos nuevas parecen de un producto que ya existe (mismo producto del catálogo, mismo
+código de barras, fotos casi iguales o misma marca y modelo), el producto queda para revisión y
+te pregunta si son más fotos del mismo artículo, otra unidad nueva o otra unidad usada. Al
+ordenar fotos sueltas, las que son de un artículo ya registrado se proponen para su carpeta.
+
 ### Qué se revisa en cada foto
 
 | Aviso | Qué significa |
@@ -162,11 +190,12 @@ Todos se ejecutan como `./meli <comando>`.
 | Comando | Qué hace |
 |---|---|
 | `meli setup` | Asistente de configuración (credenciales + vinculación) |
-| `meli process` | Ordena las fotos sueltas, escanea `productos/`, analiza e identifica lo pendiente (`--si` no pide confirmación) |
+| `meli process` | Ordena las fotos sueltas, escanea `productos/`, analiza, identifica e investiga precios de lo pendiente (`--si` no pide confirmación) |
 | `meli organize [carpeta]` | Agrupa fotos sueltas (o una carpeta mezclada) en una subcarpeta por producto |
 | `meli scan` | Solo escanea (detecta carpetas y fotos nuevas, sin IA) |
 | `meli analyze [números]` | Analiza los pendientes, o los indicados (`--reintentar` incluye los que fallaron) |
 | `meli identify [números]` | Confirma en Mercado Libre: categoría, producto del catálogo, estados admitidos y atributos obligatorios (requiere la cuenta vinculada) |
+| `meli price [números]` | Investiga precios (web + Mercado Libre) y recomienda un precio con su explicación |
 | `meli products` | Lista los productos y su estado |
 | `meli show <número>` | Detalle: fotos, datos detectados con confianza y estado del artículo |
 | `meli auth login` | Vincula la cuenta (flujo manual: pegás la URL de redirección) |

@@ -97,7 +97,7 @@ alucinaciones en decisiones críticas y facilita los tests.
 
 | Componente | Tipo | Responsabilidad |
 |---|---|---|
-| **Orchestrator** | Máquina de estados (código) | Avanza cada producto por estados. Hoy: `pendiente_analisis → analizado → identificado / requiere_revision` (más `error_analisis`, `sin_imagenes`, `duplicado`, `carpeta_no_encontrada`). Después: `investigado → con_precio → borrador → aprobado → publicado`. Reintentos, idempotencia |
+| **Orchestrator** | Máquina de estados (código) | Avanza cada producto por estados. Hoy: `pendiente_analisis → analizado → identificado → con_precio / requiere_revision` (más `error_analisis`, `sin_imagenes`, `duplicado`, `carpeta_no_encontrada`). Después: `investigado → con_precio → borrador → aprobado → publicado`. Reintentos, idempotencia |
 | **Vision Agent** | LLM multimodal (Claude) + política de estado (código) | Fotos → JSON estructurado con confianza por atributo y evaluación del estado (nuevo/usado/reacondicionado, estado estético, defectos). Nunca rellena lo que no ve. La decisión final de condición y de revisión humana es código determinístico |
 | **Grouping Agent** | LLM multimodal (Claude) + código | Separa fotos sueltas por producto. El nombre de carpeta, la validación de que cada foto quede en un solo grupo y el movimiento de archivos son código |
 | **Research Agent** | LLM + búsqueda web + catálogo ML | Une "Product Research" y "Market Research": confirma modelo exacto, specs y precios con fuente y URL. Así se evita duplicar búsquedas |
@@ -149,8 +149,8 @@ meli-publicador/
 │   ├── ingest/                 # (F2) escaneo, calidad de fotos, info.txt, nombres, organizador
 │   ├── agents/                 # (F2) llamada común a Claude, Vision, Grouping, política de estado
 │   ├── catalog/                # (F3) predictor, catálogo, comparación estricta, requisitos de categoría
-│   ├── orchestrator/           # (F2-F3) análisis e identificación; luego máquina de estados y scheduler
-│   ├── pricing/                # (F4) motor de precios, tipo de cambio
+│   ├── orchestrator/           # (F2-F4) análisis, identificación, precio, productos relacionados
+│   ├── pricing/                # (F4) motor de precios, dólar MEP, comisiones de ML
 │   ├── listing/                # (F5) mapeo de atributos, payload, validación
 │   ├── images/                 # (F5) procesamiento de fotos propias
 │   └── monitor/                # (F8-F9) seguimiento y ajustes

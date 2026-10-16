@@ -56,6 +56,7 @@ class ImageReport:
     height: int | None = None
     format: str | None = None
     sharpness: float | None = None
+    dhash: str | None = None
     issues: list[str] = field(default_factory=list)
 
     @property
@@ -81,6 +82,21 @@ def sharpness_score(img: Image.Image) -> float:
     return ImageStat.Stat(edges.crop((2, 2, max(3, w - 2), max(3, h - 2)))).var[0]
 
 
+def dhash(img: Image.Image) -> str:
+    """Hash perceptual de 64 bits: fotos casi iguales (recortadas, recomprimidas) dan hashes cercanos."""
+    small = ImageOps.exif_transpose(img).convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+    pixels = list(small.getdata())
+    bits = 0
+    for row in range(8):
+        for col in range(8):
+            bits = (bits << 1) | (pixels[row * 9 + col] > pixels[row * 9 + col + 1])
+    return f"{bits:016x}"
+
+
+def hamming(a: str, b: str) -> int:
+    return bin(int(a, 16) ^ int(b, 16)).count("1")
+
+
 def inspect_image(path: Path, blur_threshold: float) -> ImageReport:
     report = ImageReport(filename=path.name, sha256=file_sha256(path), size_bytes=path.stat().st_size)
     if report.size_bytes > MELI_MAX_BYTES:
@@ -91,6 +107,7 @@ def inspect_image(path: Path, blur_threshold: float) -> ImageReport:
             oriented = ImageOps.exif_transpose(img)
             report.width, report.height = oriented.size
             report.sharpness = round(sharpness_score(img), 1)
+            report.dhash = dhash(img)
     except (UnidentifiedImageError, OSError, ValueError):
         report.issues.append(ISSUE_UNREADABLE)
         return report

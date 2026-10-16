@@ -21,6 +21,7 @@ from meli.catalog.matcher import EXACT, MatchResult, match
 from meli.catalog.requirements import build_requirements
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
 from meli.errors import MeliAPIError
+from meli.orchestrator.related import find_related, related_review_reasons
 
 log = logging.getLogger(__name__)
 
@@ -103,10 +104,12 @@ class ProductIdentifier:
 
         with self._sessions.begin() as session:
             product = session.get(Product, product_id)
-            session.add(CatalogIdentification(product_id=product_id, fingerprint=fingerprint, **data))
+            ident = CatalogIdentification(product_id=product_id, fingerprint=fingerprint, **data)
+            session.add(ident)
             if product.fingerprint != fingerprint:
                 return IdentificationReport(product_id, folder, product.status, "La carpeta cambió durante la identificación.")
-            product.review_reasons = vision_reasons + data["review_reasons"]
+            ident.review_reasons = data["review_reasons"] + related_review_reasons(find_related(session, product, ident))
+            product.review_reasons = vision_reasons + ident.review_reasons
             product.last_error = None
             product.status = ProductStatus.NEEDS_REVIEW if product.review_reasons else ProductStatus.IDENTIFIED
             return IdentificationReport(product_id, folder, product.status)

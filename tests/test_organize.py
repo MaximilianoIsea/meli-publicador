@@ -15,7 +15,7 @@ from meli.ingest.naming import folder_name, slugify
 from meli.ingest.organizer import HISTORY_FILE, REVIEW_FOLDER, PhotoOrganizer
 
 
-def group(indices, brand="Sony", model="WH-1000XM5", product_type="Auriculares", quantity=1, confidence=0.9):
+def group(indices, brand="Sony", model="WH-1000XM5", product_type="Auriculares", quantity=1, confidence=0.9, existing=None):
     return PhotoGroup(
         product_type=product_type,
         brand=brand,
@@ -25,6 +25,7 @@ def group(indices, brand="Sony", model="WH-1000XM5", product_type="Auriculares",
         quantity=quantity,
         confidence=confidence,
         reasoning="mismo color y logo",
+        existing_product_id=existing,
     )
 
 
@@ -99,11 +100,13 @@ class FakeGroupingAgent:
         self.error = error
         self.calls = []
 
-    def group(self, images):
+    def group(self, images, existing=()):
         self.calls.append([i.filename for i in images])
+        self.existing = existing
         if self.error:
             raise AgentError(self.error)
-        return AgentOutcome(normalize_grouping(self.result, len(images)), "claude-opus-5-5", 1, 1, None)
+        ids = frozenset(p.product_id for p in existing)
+        return AgentOutcome(normalize_grouping(self.result, len(images), ids), "claude-opus-5-5", 1, 1, None)
 
 
 @pytest.fixture
@@ -328,3 +331,57 @@ def test_loose_photos_without_credentials_get_a_hint(root, tmp_path, monkeypatch
     result = CliRunner().invoke(app, ["organize"])
     assert "falta la API key" in result.output
     assert (root / "a.jpg").exists()
+
+
+
+# --- fotos nuevas de un producto que ya existe (nota de la Fase 4) ---------
+def existing_sony(root):
+    from meli.agents.grouping import ExistingProduct
+
+    return ExistingProduct(1, "sony_wh-1000xm5", "Auriculares Sony WH-1000XM5", PreparedImage("frente.jpg", "image/jpeg", "AAAA"))
+
+
+def test_new_photos_of_an_existing_product_go_to_its_folder(root):
+    (root / "sony_wh-1000xm5").mkdir(parents=True)
+    loose(root, ["a.jpg", "b.jpg"])
+    agent = FakeGroupingAgent(GroupingResult(groups=[group([1, 2], quantity=3, existing=1)], unassigned=[]))
+    org = organizer(root, agent)
+
+    plan = org.plan(existing=[existing_sony(root)])
+
+    assert plan.groups[0].folder == "sony_wh-1000xm5"
+    assert plan.groups[0].existing_product_id == 1
+    org.apply(plan)
+    assert sorted(p.name for p in (root / "sony_wh-1000xm5").iterdir()) == ["a.jpg", "b.jpg"]
+    assert not (root / "sony_wh-1000xm5" / "info.txt").exists()  # nunca cambia el stock solo
+
+
+def test_unknown_existing_product_id_is_ignored(root):
+    loose(root, ["a.jpg"])
+    agent = FakeGroupingAgent(GroupingResult(groups=[group([1], existing=99)], unassigned=[]))
+    plan = organizer(root, agent).plan(existing=[existing_sony(root)])
+    assert plan.groups[0].existing_product_id is None
+    assert plan.groups[0].folder == "sony_wh-1000xm5"  # carpeta nueva con nombre por marca/modelo
+
+
+def test_grouping_agent_receives_existing_covers_separately():
+    from meli.agents.grouping import ExistingProduct
+
+    raw = GroupingResult(groups=[group([1], existing=1)], unassigned=[])
+    requests = []
+
+    def handler(request):
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json={
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": raw.model_dump_json()}], "stop_reason": "end_turn",
+            "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+    client = anthropic.Anthropic(api_key="sk-ant-test", max_retries=0, http_client=DefaultHttpxClient(transport=httpx2.MockTransport(handler)))
+    existing = [ExistingProduct(1, "sony", "Auriculares Sony", PreparedImage("c.jpg", "image/jpeg", "CCCC"))]
+    outcome = GroupingAgent(client, model="claude-opus-5-5", effort="high").group([PreparedImage("a.jpg", "image/jpeg", "AAAA")], existing)
+
+    texts = [c["text"] for c in requests[0]["messages"][0]["content"] if c["type"] == "text"]
+    assert any("Portada del producto existente #1" in t for t in texts)
+    assert "Imagen 1 (a.jpg):" in texts  # las fotos nuevas siguen numeradas desde 1
+    assert outcome.result.groups[0].existing_product_id == 1

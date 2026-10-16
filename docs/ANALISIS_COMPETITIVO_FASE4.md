@@ -1,5 +1,9 @@
 # Fase 4: comparación con las herramientas de Mercado Libre
 
+> **Estado (2026-10-16):** implementado. El detalle técnico está en `docs/AGENTES.md`
+> (secciones 4 y 5). Queda pendiente el punto 7 de la estrategia: medir con productos reales
+> antes de afirmar que el precio es mejor que el de Mercado Libre.
+
 Objetivo: entender qué ofrece hoy Mercado Libre para armar publicaciones y fijar precios,
 dónde es débil y dónde lo es este proyecto, para diseñar un Research Agent y un motor de
 precios que le ganen donde se puede ganar. Relevamiento del 2026-10-14.

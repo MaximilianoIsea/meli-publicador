@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from meli.agents.grouping import SYSTEM_PROMPT as GROUPING_PROMPT
+from meli.agents.research import SYSTEM_PROMPT as RESEARCH_PROMPT
 from meli.agents.vision import SYSTEM_PROMPT as VISION_PROMPT
 
 DOCS = Path(__file__).parent.parent / "docs"
@@ -16,3 +17,4 @@ def test_docs_contain_the_exact_system_prompts(filename):
     doc = (DOCS / filename).read_text(encoding="utf-8")
     assert VISION_PROMPT in doc, f"El prompt del Vision Agent cambió: actualizá docs/{filename}"
     assert GROUPING_PROMPT in doc, f"El prompt del Grouping Agent cambió: actualizá docs/{filename}"
+    assert RESEARCH_PROMPT in doc, f"El prompt del Research Agent cambió: actualizá docs/{filename}"

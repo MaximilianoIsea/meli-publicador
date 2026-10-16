@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from meli.agents.condition import ConditionPolicy
 from meli.agents.grouping import GroupingAgent
+from meli.agents.research import ResearchAgent
 from meli.agents.vision import VisionAgent
 from meli.config import Settings
 from meli.db.session import init_db, make_engine, make_session_factory
@@ -24,6 +25,9 @@ from meli.ingest.organizer import PhotoOrganizer
 from meli.ingest.scanner import FolderScanner
 from meli.orchestrator.analysis import ProductAnalyzer
 from meli.orchestrator.identification import ProductIdentifier
+from meli.orchestrator.pricing import ProductPricer
+from meli.pricing.exchange import MepRateProvider
+from meli.pricing.fees import FeeCalculator
 
 
 @dataclass
@@ -135,4 +139,33 @@ def build_identifier(services: Services) -> ProductIdentifier:
         services.sessions,
         CatalogClient(services.meli, services.settings.meli_site_id),
         min_attribute_confidence=services.settings.min_attribute_confidence,
+    )
+
+
+def build_pricer(services: Services, client: anthropic.Anthropic | None = None) -> ProductPricer:
+    """Requiere la cuenta de ML (comisiones y precio del catálogo) y credenciales de Anthropic."""
+    settings = services.settings
+    agent = ResearchAgent(
+        client or _anthropic_client(settings),
+        model=settings.vision_model,
+        effort=settings.vision_effort,
+        max_searches=settings.research_max_searches,
+    )
+    fees = FeeCalculator(
+        services.meli,
+        settings.meli_site_id,
+        listing_type=settings.pricing_listing_type,
+        logistic_type=settings.pricing_logistic_type,
+        shipping_mode=settings.pricing_shipping_mode,
+    )
+    return ProductPricer(
+        services.sessions,
+        agent,
+        CatalogClient(services.meli, settings.meli_site_id),
+        fees,
+        MepRateProvider(services.http, settings.exchange_rate_url),
+        min_sources=settings.pricing_min_sources,
+        strategy=settings.pricing_strategy,
+        shipping_cost=settings.pricing_shipping_cost_estimate,
+        min_attribute_confidence=settings.min_attribute_confidence,
     )

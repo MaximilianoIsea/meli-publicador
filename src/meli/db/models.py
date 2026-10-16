@@ -3,6 +3,7 @@
 Fase 1: tokens OAuth y states pendientes.
 Fase 2: productos (una carpeta = un producto), sus imágenes y los análisis de visión.
 Fase 3: identificación contra el catálogo y la categoría de Mercado Libre.
+Fase 4: investigación de precios, fuentes y recomendación de precio.
 
 Sin migraciones todavía: cada fase agrega tablas nuevas en lugar de columnas, para que
 `create_all` no rompa bases existentes.
@@ -53,6 +54,7 @@ class ProductStatus:
     ANALYZED = "analizado"
     NEEDS_REVIEW = "requiere_revision"
     IDENTIFIED = "identificado"
+    PRICED = "con_precio"
     ANALYSIS_ERROR = "error_analisis"
     NO_IMAGES = "sin_imagenes"
     DUPLICATE = "duplicado"
@@ -97,6 +99,9 @@ class Product(Base):
     )
     identifications: Mapped[list["CatalogIdentification"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="CatalogIdentification.id"
+    )
+    price_recommendations: Mapped[list["PriceRecommendation"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="PriceRecommendation.id"
     )
 
 
@@ -168,3 +173,62 @@ class CatalogIdentification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     product: Mapped[Product] = relationship(back_populates="identifications")
+
+
+class ImageFingerprint(Base):
+    """Hash perceptual (dHash) de cada foto: detecta fotos casi idénticas entre productos."""
+
+    __tablename__ = "image_fingerprints"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dhash: Mapped[str] = mapped_column(String(16), index=True)
+
+
+class PriceRecommendation(Base):
+    """Resultado de la Fase 4: investigación, cálculo y precio recomendado."""
+
+    __tablename__ = "price_recommendations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    exchange_rate: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    specs: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    steps: Mapped[list[str]] = mapped_column(JSON, default=list)
+    strategies: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # nombre -> {price, fee, net}
+    strategy: Mapped[str] = mapped_column(String(32))
+    recommended_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    review_reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    product: Mapped[Product] = relationship(back_populates="price_recommendations")
+    sources: Mapped[list["ResearchSource"]] = relationship(
+        back_populates="recommendation", cascade="all, delete-orphan", order_by="ResearchSource.id"
+    )
+
+
+class ResearchSource(Base):
+    """Cada precio encontrado, usado o descartado, con su motivo (tabla research_sources del pedido)."""
+
+    __tablename__ = "research_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    recommendation_id: Mapped[int] = mapped_column(ForeignKey("price_recommendations.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    source: Mapped[str] = mapped_column(String(255))
+    url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    product_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    condition: Mapped[str] = mapped_column(String(32))
+    original_price: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(8))
+    exchange_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    converted_price_ars: Mapped[float | None] = mapped_column(Float, nullable=True)
+    used: Mapped[bool] = mapped_column(default=False)
+    discard_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    recommendation: Mapped[PriceRecommendation] = relationship(back_populates="sources")

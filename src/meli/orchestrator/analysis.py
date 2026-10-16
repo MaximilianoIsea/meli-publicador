@@ -64,7 +64,7 @@ class ProductAnalyzer:
         try:
             images = self._load_images(folder, filenames)
             # La llamada al modelo se hace fuera de la transacción: puede tardar
-            outcome = self._agent.analyze(images, notes.get("raw"))
+            outcome = self._agent.analyze(images, notes.get("agent_text", notes.get("raw")))
         except AgentError as exc:
             return self._save_error(product_id, fingerprint, str(exc))
 

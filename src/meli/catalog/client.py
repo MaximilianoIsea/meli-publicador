@@ -4,6 +4,7 @@ Endpoints (doc oficial, verificados el 2026-10-14):
 - GET /sites/{site}/domain_discovery/search?q=&limit=  predictor de categorías (público)
 - GET /products/search?site_id=&status=active&product_identifier=|q=  catálogo (requiere token)
 - GET /categories/{id}  y  /categories/{id}/attributes  (públicos)
+- GET /products/{id}  ficha del producto de catálogo, con buy_box_winner (requiere token)
 """
 
 from meli.errors import MeliAPIError
@@ -30,6 +31,9 @@ class CatalogClient:
         if domain_id:
             params["domain_id"] = domain_id
         return self._search(params)
+
+    def product(self, product_id: str) -> dict:
+        return self._meli.get(f"/products/{product_id}")
 
     def category(self, category_id: str) -> dict:
         if category_id not in self._categories:

@@ -20,7 +20,7 @@ from pathlib import Path
 from PIL import UnidentifiedImageError
 
 from meli.agents.claude import AgentError
-from meli.agents.grouping import GroupingAgent
+from meli.agents.grouping import ExistingProduct, GroupingAgent
 from meli.ingest.images import IMAGE_EXTENSIONS, prepare_for_vision
 from meli.ingest.naming import folder_name
 from meli.ingest.notes import NOTES_FILENAME
@@ -40,6 +40,7 @@ class PlannedGroup:
     quantity: int
     confidence: float
     reasoning: str
+    existing_product_id: int | None = None  # fotos nuevas de un producto ya registrado
 
 
 @dataclass
@@ -94,7 +95,7 @@ class PhotoOrganizer:
         settling = [f for f in photos if now - f.stat().st_mtime < self._settle]
         return ready, settling
 
-    def plan(self, source: Path | None = None) -> OrganizePlan:
+    def plan(self, source: Path | None = None, existing: list[ExistingProduct] = ()) -> OrganizePlan:
         folder = source or self._root
         ready, settling = self.loose_photos(folder)
         plan = OrganizePlan(source=folder, settling=settling)
@@ -116,13 +117,20 @@ class PhotoOrganizer:
         if not readable:
             return plan
 
-        result = self._agent.group(images).result
+        result = self._agent.group(images, existing).result
+        existing_folders = {p.product_id: p.folder for p in existing}
         taken = {d.name for d in self._root.iterdir() if d.is_dir()} if self._root.exists() else set()
         for group in result.groups:
             files = [readable[i - 1] for i in group.image_indices]
             if group.confidence < self._min_confidence:
                 reason = f"Agrupación dudosa ({group.confidence:.0%}): {group.reasoning}"
                 plan.to_review.extend((f, reason) for f in files)
+                continue
+            if group.existing_product_id in existing_folders:
+                plan.groups.append(PlannedGroup(
+                    existing_folders[group.existing_product_id], files, group.description, 1,
+                    group.confidence, group.reasoning, group.existing_product_id,
+                ))
                 continue
             name = folder_name(group.brand, group.model, group.product_type, taken, self._name_max_length)
             taken.add(name)
@@ -139,7 +147,7 @@ class PhotoOrganizer:
             destination.mkdir(parents=True, exist_ok=True)
             moves += [self._move(f, destination) for f in group.files]
             notes = destination / NOTES_FILENAME
-            if group.quantity > 1 and not notes.exists():
+            if group.existing_product_id is None and group.quantity > 1 and not notes.exists():
                 notes.write_text(f"cantidad: {group.quantity}\n", encoding="utf-8")
 
         if plan.to_review:

@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     grouping_min_confidence: float = 0.6
     folder_name_max_length: int = 40
 
+    # Fase 4: investigación de precios y pricing
+    research_max_searches: int = 8
+    exchange_rate_url: str = "https://dolarapi.com/v1/dolares/bolsa"  # dólar MEP
+    pricing_min_sources: int = 2
+    pricing_listing_type: str = "gold_special"  # clásica; gold_pro = premium
+    pricing_logistic_type: str = "drop_off"
+    pricing_shipping_mode: str = "me2"
+    pricing_shipping_cost_estimate: float = 0.0  # ARS a cargo del vendedor, si se conoce
+    pricing_strategy: str = "equilibrado"  # rapido / equilibrado / maximo
+
     auto_publish: bool = False
     price_auto_update: bool = False
     log_level: str = "INFO"

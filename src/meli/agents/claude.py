@@ -1,6 +1,8 @@
 """Llamada estructurada a Claude compartida por los agentes (visión, agrupamiento, ...)."""
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -38,28 +40,16 @@ def image_blocks(images: list[PreparedImage]) -> list[dict]:
     return blocks
 
 
-def parse_structured(
-    client: anthropic.Anthropic,
-    *,
-    model: str,
-    effort: str,
-    system: str,
-    content: list[dict],
-    output_format: type[T],
-    task: str,
-) -> AgentOutcome[T]:
+# Parámetros comunes a todas las llamadas: si un clasificador de seguridad rechaza por error,
+# la API reintenta en el modelo recomendado dentro de la misma llamada.
+FALLBACK_KWARGS = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+
+
+@contextmanager
+def api_errors(model: str) -> Iterator[None]:
+    """Traduce los errores del SDK a AgentError con un mensaje en español que dice qué hacer."""
     try:
-        response = client.beta.messages.parse(
-            model=model,
-            max_tokens=16000,
-            system=system,
-            messages=[{"role": "user", "content": content}],
-            output_format=output_format,
-            output_config={"effort": effort},
-            # Si un clasificador de seguridad rechaza por error, reintenta en el modelo recomendado
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
+        yield
     except pydantic.ValidationError as exc:
         # El SDK valida el JSON al parsear: falla si la respuesta se cortó (max_tokens) o vino mal formada
         raise AgentError("La respuesta del modelo quedó incompleta o no es válida. Probá con menos fotos.") from exc
@@ -75,6 +65,28 @@ def parse_structured(
         raise AgentError(f"Error de la API de Anthropic ({exc.status_code}). Probá de nuevo más tarde.") from exc
     except anthropic.APIConnectionError as exc:
         raise AgentError("No hay conexión con la API de Anthropic.") from exc
+
+
+def parse_structured(
+    client: anthropic.Anthropic,
+    *,
+    model: str,
+    effort: str,
+    system: str,
+    content: list[dict],
+    output_format: type[T],
+    task: str,
+) -> AgentOutcome[T]:
+    with api_errors(model):
+        response = client.beta.messages.parse(
+            model=model,
+            max_tokens=16000,
+            system=system,
+            messages=[{"role": "user", "content": content}],
+            output_format=output_format,
+            output_config={"effort": effort},
+            **FALLBACK_KWARGS,
+        )
 
     if response.stop_reason == "refusal":
         raise AgentError("El modelo no analizó estas fotos (rechazo de seguridad). Revisalas manualmente.")

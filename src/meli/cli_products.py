@@ -1,4 +1,4 @@
-"""Comandos de productos: organize, scan, analyze, identify, process, products, show."""
+"""Comandos de productos: organize, scan, analyze, identify, price, process, products, show."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -19,11 +19,15 @@ from meli.ingest.scanner import ScanSummary
 from meli.logging_setup import setup_logging
 from meli.prompts import confirm
 from meli.orchestrator.identification import ProductIdentifier
+from meli.orchestrator.related import existing_products
+from meli.pricing.engine import ars
 from meli.services import (
+    Services,
     build_analyzer,
     build_database,
     build_identifier,
     build_organizer,
+    build_pricer,
     build_scanner,
     build_services,
     has_anthropic_credentials,
@@ -33,6 +37,7 @@ STATUS_LABELS = {
     ProductStatus.PENDING_ANALYSIS: ("Pendiente de análisis", "cyan"),
     ProductStatus.ANALYZED: ("Analizado", "green"),
     ProductStatus.IDENTIFIED: ("Identificado", "green"),
+    ProductStatus.PRICED: ("Con precio", "green"),
     ProductStatus.NEEDS_REVIEW: ("Requiere revisión", "yellow"),
     ProductStatus.ANALYSIS_ERROR: ("Error", "red"),
     ProductStatus.NO_IMAGES: ("Sin fotos válidas", "red"),
@@ -85,7 +90,8 @@ def _print_plan(plan: OrganizePlan) -> None:
     typer.echo(f"Se encontraron {len(plan.groups)} producto(s) en {total} foto(s):")
     for group in plan.groups:
         units = f", {group.quantity} unidades" if group.quantity > 1 else ""
-        typer.secho(f"  → {group.folder}/  ({len(group.files)} foto(s){units}) {group.description}", fg="green")
+        target = f"sumar a {group.folder}/ (producto #{group.existing_product_id} existente)" if group.existing_product_id else f"{group.folder}/"
+        typer.secho(f"  → {target}  ({len(group.files)} foto(s){units}) {group.description}", fg="green")
         typer.echo(f"       {', '.join(f.name for f in group.files)}")
     if plan.to_review:
         typer.secho(f"  → {REVIEW_FOLDER}/  ({len(plan.to_review)} foto(s) para que las ubiques vos)", fg="yellow")
@@ -110,8 +116,14 @@ def _run_organize(settings: Settings, source: Path | None, yes: bool) -> None:
         )
         return
     typer.echo(f"Ordenando {len(ready)} foto(s) sueltas en {folder} ...")
+    engine, sessions = build_database(settings)
     try:
-        plan = organizer.plan(folder)
+        with sessions() as session:
+            existing = existing_products(session, settings.products_dir)
+    finally:
+        engine.dispose()
+    try:
+        plan = organizer.plan(folder, existing)
     except AgentError as exc:
         typer.secho(f"No se pudieron ordenar las fotos: {exc}", fg="red", err=True)
         return
@@ -150,23 +162,64 @@ def _run_analyze(settings: Settings, ids: list[int] | None, retry_errors: bool) 
 
 
 @contextmanager
-def open_identifier(settings: Settings) -> Iterator[ProductIdentifier | None]:
-    """El identificador necesita la cuenta de Mercado Libre vinculada (el catálogo usa el token)."""
+def _linked_services(settings: Settings, purpose: str) -> Iterator[Services | None]:
+    """Servicios con la cuenta de Mercado Libre vinculada, o None con un aviso de qué hacer."""
     try:
         settings.require_oauth()
     except ConfigError:
-        typer.secho("Para identificar en el catálogo de Mercado Libre falta configurar la cuenta: ./meli setup", fg="yellow")
+        typer.secho(f"Para {purpose} falta configurar la cuenta de Mercado Libre: ./meli setup", fg="yellow")
         yield None
         return
     services = build_services(settings)
     try:
         if services.tokens.current() is None:
-            typer.secho("Para identificar en el catálogo falta vincular tu cuenta: ./meli auth login", fg="yellow")
+            typer.secho(f"Para {purpose} falta vincular tu cuenta: ./meli auth login", fg="yellow")
             yield None
         else:
-            yield build_identifier(services)
+            yield services
     finally:
         services.close()
+
+
+@contextmanager
+def open_identifier(settings: Settings) -> Iterator[ProductIdentifier | None]:
+    """El identificador necesita la cuenta de Mercado Libre vinculada (el catálogo usa el token)."""
+    with _linked_services(settings, "identificar en el catálogo") as services:
+        yield build_identifier(services) if services else None
+
+
+@contextmanager
+def open_pricer(settings: Settings):
+    """El pricer necesita la cuenta de ML (comisiones, catálogo) y credenciales de Anthropic (búsqueda web)."""
+    if not has_anthropic_credentials(settings):
+        typer.secho("Para investigar precios falta la API key de Anthropic: ./meli setup", fg="yellow")
+        yield None
+        return
+    with _linked_services(settings, "calcular comisiones y precios") as services:
+        yield build_pricer(services) if services else None
+
+
+def _run_price(settings: Settings, ids: list[int] | None) -> None:
+    with open_pricer(settings) as pricer:
+        if pricer is None:
+            return
+        targets = ids or pricer.pending_ids()
+        if not targets:
+            typer.echo("No hay productos para investigar precios.")
+            return
+        typer.echo(f"Investigando precios de {len(targets)} producto(s) (búsqueda web + Mercado Libre)...")
+        try:
+            for product_id in targets:
+                typer.echo(f"  #{product_id} ...", nl=False)
+                report = pricer.price(product_id)
+                price = f" · {ars(report.price)}" if report.price else ""
+                typer.echo(f" {report.folder}: {_status(report.status)}{price}")
+                if report.message:
+                    typer.echo(f"      {report.message}")
+        except MeliError as exc:
+            typer.secho(f"\n{exc}", fg="red", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo("Detalle y cálculo: ./meli show <número>")
 
 
 def _run_identify(settings: Settings, ids: list[int] | None) -> None:
@@ -231,11 +284,18 @@ def register(app: typer.Typer) -> None:
         _run_identify(_settings(), ids)
 
     @app.command()
+    def price(
+        ids: list[int] = typer.Argument(None, help="Números de producto. Sin números: todos los identificados pendientes."),
+    ) -> None:
+        """Investiga precios en la web y en Mercado Libre y recomienda un precio con su explicación."""
+        _run_price(_settings(), ids)
+
+    @app.command()
     def process(
         reintentar: bool = typer.Option(False, "--reintentar", help="Incluye los que terminaron con error."),
         si: bool = typer.Option(False, "--si", help="Ordena las fotos sueltas sin pedir confirmación."),
     ) -> None:
-        """Ordena las fotos sueltas, escanea, analiza e identifica todo lo pendiente."""
+        """Ordena las fotos sueltas, escanea, analiza, identifica e investiga precios de lo pendiente."""
         settings = _settings()
         _run_organize(settings, None, si)
         _run_scan(settings)
@@ -243,6 +303,8 @@ def register(app: typer.Typer) -> None:
         _run_analyze(settings, None, reintentar)
         typer.echo()
         _run_identify(settings, None)
+        typer.echo()
+        _run_price(settings, None)
 
     @app.command()
     def products() -> None:
@@ -322,6 +384,8 @@ def _print_product(p: Product) -> None:
 
     if p.identifications:
         _print_identification(p.identifications[-1])
+    if p.price_recommendations:
+        _print_pricing(p.price_recommendations[-1])
 
     if p.review_reasons:
         typer.secho("\nPara revisar:", fg="yellow")
@@ -356,3 +420,29 @@ def _print_identification(ident) -> None:
     if ident.conditional_required:
         names = ", ".join(r["name"] for r in ident.conditional_required)
         typer.echo(f"  Pueden ser obligatorios según el resto de la publicación: {names}")
+
+
+def _print_pricing(rec) -> None:
+    typer.echo("\nPrecio:")
+    for name, s in rec.strategies.items():
+        mark = "→" if name == rec.strategy else " "
+        net = f" · recibís {ars(s['net'])}" if s.get("net") is not None else ""
+        margin = f" · margen {ars(s['margin'])}" if s.get("margin") is not None else ""
+        typer.echo(f"  {mark} {s['label']:<14} {ars(s['price']):>12}{net}{margin}")
+    if not rec.strategies:
+        typer.secho("  Sin precio recomendado: no hubo fuentes confiables.", fg="yellow")
+    typer.echo("  Cómo se calculó:")
+    for step in rec.steps:
+        typer.echo(f"    • {step}")
+    typer.echo("  Fuentes:")
+    for src in rec.sources:
+        mark = "✓" if src.used else "✗"
+        original = f"US$ {src.original_price:,.0f}" if src.currency == "USD" else ars(src.original_price)
+        converted = f" = {ars(src.converted_price_ars)}" if src.currency != "ARS" and src.converted_price_ars else ""
+        typer.echo(f"    {mark} {src.source[:40]:<40} {src.condition:<11} {original}{converted}")
+        if src.url:
+            typer.echo(f"        {src.url}")
+        if src.discard_reason:
+            typer.echo(f"        Descartado: {src.discard_reason}")
+    if rec.summary:
+        typer.echo(f"  Resumen de la búsqueda: {rec.summary}")

@@ -18,7 +18,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from meli.db.models import Product, ProductImage, ProductStatus
+from meli.db.models import ImageFingerprint, Product, ProductImage, ProductStatus
 from meli.ingest.images import IMAGE_EXTENSIONS, ISSUE_DUPLICATE, ImageReport, inspect_image
 from meli.ingest.notes import NOTES_FILENAME, NotesError, read_notes
 
@@ -145,6 +145,9 @@ class FolderScanner:
         product.review_reasons = []
         product.last_error = None
         product.duplicate_of_id = None
+        for r in reports:
+            if r.dhash and session.get(ImageFingerprint, r.sha256) is None:
+                session.add(ImageFingerprint(sha256=r.sha256, dhash=r.dhash))
         product.images = [
             ProductImage(
                 filename=r.filename,
