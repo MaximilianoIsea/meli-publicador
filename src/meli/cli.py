@@ -29,7 +29,8 @@ cli_products.register(app)
 
 def _services() -> Services:
     settings = get_settings()
-    setup_logging(settings.log_level)
+    # En la terminal, los logs técnicos solo si se pide más detalle (LOG_LEVEL=DEBUG)
+    setup_logging("WARNING" if settings.log_level.upper() == "INFO" else settings.log_level)
     try:
         return build_services(settings)
     except MeliError as exc:

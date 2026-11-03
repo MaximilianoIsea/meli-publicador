@@ -128,3 +128,21 @@ Pendientes de lo que ya tenemos, que conviene cerrar en esta fase:
   precio frente al de venta real y a la referencia de ML. Sin eso no se puede afirmar que el agente
   es mejor.
 - Ajustar los factores de valuación por estado con ventas reales.
+
+## 4. Hallazgos con la cuenta real (2026-11-03)
+
+Primera prueba con la cuenta vinculada (`MAXI_ISEA`, tag `user_product_seller`), solo lecturas:
+
+- **Modelo User Products confirmado:** el Listing Agent arma `family_name` y no `title`.
+- **`/products/search` funciona como se esperaba, pero el catálogo tiene datos sucios.** Para
+  "Sony WH-1000XM5" aparecieron almohadillas de repuesto, un modelo cargado como "Sony
+  WH-1000XM5 Preto", un "In-ear" con modelo WH-1000XM5 y un número de modelo "1". El comparador
+  estricto no asocia nada equivocado, pero va a dejar muchos productos como "ambiguo".
+  **Prioridad para la Fase 5:** elegir el producto del catálogo con un clic, mostrando las fotos y
+  los atributos de cada candidato.
+- **Los 5 resultados tenían `listing_strategy: catalog_required`:** en auriculares la asociación
+  al catálogo es obligatoria, así que resolver la ambigüedad bloquea la publicación.
+- **`/products/{id}`** trae `family_name`, `children_ids`, `parent_id` y `pickers`. `buy_box_winner`
+  puede venir vacío, y el código ya lo contempla.
+- **`/sites/MLA/listing_prices`** coincide con lo implementado: Clásica 15,5% para Auriculares a
+  $ 399.900, sin cargo fijo con logística drop_off y 800 g.
