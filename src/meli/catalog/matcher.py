@@ -21,12 +21,14 @@ EXACT = "exacto"
 PROBABLE = "probable"
 AMBIGUOUS = "ambiguo"
 NO_MATCH = "sin_coincidencia"
+NOT_APPLICABLE = "no_aplica"  # artículo sin marca: no existe en el catálogo
 
 MATCH_LABELS = {
     EXACT: "Coincidencia exacta",
     PROBABLE: "Coincidencia probable (confirmar)",
     AMBIGUOUS: "Varios candidatos posibles",
     NO_MATCH: "Sin coincidencia en el catálogo",
+    NOT_APPLICABLE: "No aplica (artículo sin marca)",
 }
 
 # Variantes que se buscan como texto en el nombre y los atributos del candidato
@@ -94,7 +96,21 @@ def evaluate(candidate: dict, seen: dict[str, str | None], by_gtin: bool) -> Can
         else:
             ev.conflicts.append(f"marca: fotos '{brand}' vs catálogo '{cand_brands[0]}'")
 
-    models = [m for m in (seen.get("model"), seen.get("model_number")) if m]
+    # Número de colección (Funko Pop #128): identifica el producto dentro de la marca
+    series = seen.get("series_number")
+    series_matched = False
+    if series:
+        digits = re.sub(r"\D", "", series)
+        names = " ".join([ev.name, *_values(candidate, "MODEL", "ALPHANUMERIC_MODEL", "COLLECTION_NUMBER")])
+        numbers_in_name = re.findall(r"#\s?(\d+)", ev.name)
+        if digits and re.search(rf"(?<!\d){digits}(?!\d)", names):
+            ev.matched.append("número de colección")
+            ev.score += 2
+            series_matched = True
+        elif digits and numbers_in_name:
+            ev.conflicts.append(f"número: fotos #{digits} vs catálogo #{numbers_in_name[0]}")
+
+    models = [m for m in (seen.get("model"), seen.get("model_number"), series) if m]
     cand_models = _values(candidate, "MODEL", "ALPHANUMERIC_MODEL")
     if models:
         if cand_models:
@@ -102,6 +118,11 @@ def evaluate(candidate: dict, seen: dict[str, str | None], by_gtin: bool) -> Can
             if {norm(m) for m in models} & {norm(c) for c in cand_models}:
                 ev.matched.append("modelo")
                 ev.score += 2
+            elif series_matched:
+                # El catálogo de coleccionables tiene el Modelo mal cargado ("Pop"); con el número
+                # coincidente no se descarta, pero nunca llega a "exacto"
+                ev.matched.append("modelo")
+                ev.unverified.append(f"modelo (catálogo dice '{cand_models[0]}')")
             else:
                 ev.conflicts.append(f"modelo: fotos '{models[0]}' vs catálogo '{cand_models[0]}'")
         elif any(len(norm(m)) >= 4 and norm(m) in haystack for m in models):

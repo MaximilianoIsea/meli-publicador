@@ -327,6 +327,36 @@ def register(app: typer.Typer) -> None:
             engine.dispose()
 
     @app.command()
+    def costs() -> None:
+        """Costo estimado de la IA: análisis de fotos e investigación de precios (no incluye el orden de fotos)."""
+        from meli.db.models import PriceRecommendation, VisionAnalysis
+        from meli.pricing.api_costs import Usage
+
+        settings = _settings()
+        engine, sessions = build_database(settings)
+        try:
+            with sessions() as session:
+                analyses = list(session.scalars(select(VisionAnalysis)))
+                recs = list(session.scalars(select(PriceRecommendation)))
+        finally:
+            engine.dispose()
+        vision = sum(Usage(a.input_tokens or 0, a.output_tokens or 0).cost(a.model) for a in analyses)
+        fresh = [r for r in recs if not r.research_reused]
+        reused = len(recs) - len(fresh)
+        research = sum(
+            Usage(r.input_tokens or 0, r.output_tokens or 0, r.cache_read_tokens or 0, r.cache_write_tokens or 0,
+                  r.web_searches or 0).cost(r.model or "")
+            for r in fresh
+        )
+        searches = sum(r.web_searches or 0 for r in fresh)
+        typer.echo(f"Análisis de fotos:      {len(analyses):>3} llamada(s)   US$ {vision:6.2f}")
+        typer.echo(f"Investigación precios:  {len(fresh):>3} búsqueda(s)  US$ {research:6.2f}   ({searches} búsquedas web)")
+        if reused:
+            typer.echo(f"Precios con investigación reutilizada: {reused} (sin costo de IA)")
+        typer.secho(f"Total estimado:                         US$ {vision + research:6.2f}", bold=True)
+        typer.echo("Estimación con precios de lista; la factura real está en console.anthropic.com.")
+
+    @app.command()
     def show(product_id: int = typer.Argument(..., help="Número de producto (ver ./meli products)")) -> None:
         """Muestra el detalle de un producto: fotos, datos detectados y estado."""
         settings = _settings()

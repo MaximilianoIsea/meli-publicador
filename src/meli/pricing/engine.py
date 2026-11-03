@@ -35,6 +35,8 @@ REFURBISHED_FACTOR = 0.75
 DEFECT_PENALTY = {"leve": 0.02, "moderado": 0.08, "grave": 0.20}
 MIN_DEFECT_FACTOR = 0.50
 STRATEGY_FACTORS = {"rapido": 0.93, "equilibrado": 1.00, "maximo": 1.07}
+# Sin marca el precio sale de artículos parecidos: más incertidumbre, rango más amplio
+GENERIC_STRATEGY_FACTORS = {"rapido": 0.85, "equilibrado": 1.00, "maximo": 1.15}
 STRATEGY_LABELS = {"rapido": "Vender rápido", "equilibrado": "Equilibrado", "maximo": "Mejor precio"}
 CONDITION_LABELS = {"new": "nuevo", "open_box": "caja abierta", "used": "usado", "refurbished": "reacondicionado"}
 
@@ -52,6 +54,7 @@ class Observation:
     verified: bool = True  # la URL apareció en los resultados de búsqueda (o vino de la API de ML)
     official: bool = False  # proviene de la API oficial de Mercado Libre
     local: bool | None = None  # la tienda vende en Argentina; None = deducirlo de la moneda
+    similar: bool = False  # artículo parecido (solo cuenta para productos sin marca)
     # Completados por el motor
     exchange_rate: float | None = None
     price_ars: float | None = None
@@ -76,6 +79,7 @@ class PricingInput:
     observations: list[Observation]
     usd_rate: ExchangeRate | None
     min_sources: int = 2
+    generic: bool = False  # producto sin marca: se valúa con artículos parecidos
 
 
 @dataclass
@@ -148,7 +152,7 @@ def calculate(data: PricingInput) -> PricingResult:
     for o in obs:
         if not o.verified:
             o.discard_reason = "La URL no apareció en los resultados de búsqueda: no se puede verificar."
-        elif not o.exact_match:
+        elif not o.exact_match and not (data.generic and o.similar):
             o.discard_reason = o.mismatch_reason or "No es exactamente el mismo producto o variante."
         elif o.price <= 0:
             o.discard_reason = "Precio inválido."
@@ -248,8 +252,12 @@ def calculate(data: PricingInput) -> PricingResult:
         reasons.append(f"Solo {len(used_sources)} fuente(s) válida(s) (mínimo {data.min_sources}): el precio es poco confiable.")
 
     strategies: dict[str, float] = {}
+    if base and data.generic:
+        reasons.append("Precio estimado con artículos parecidos (no hay \"el mismo\" producto sin marca): revisalo.")
+        steps.append("Producto sin marca: se usaron artículos parecidos y el rango de precios es más amplio.")
     if base:
-        strategies = {name: round_price(base * f) for name, f in STRATEGY_FACTORS.items()}
+        factors = GENERIC_STRATEGY_FACTORS if data.generic else STRATEGY_FACTORS
+        strategies = {name: round_price(base * f) for name, f in factors.items()}
         if buy_box and data.condition == "new" and strategies["rapido"] >= buy_box.price_ars:
             strategies["rapido"] = round_price(buy_box.price_ars * 0.99)
             steps.append(f"Para vender rápido se queda por debajo del precio ganador del catálogo ({ars(buy_box.price_ars)}).")

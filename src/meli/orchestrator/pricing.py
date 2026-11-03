@@ -2,17 +2,21 @@
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from meli.agents.claude import AgentError
 from meli.agents.condition import identification_review_reasons
-from meli.agents.research import ResearchAgent, normalize_url
-from meli.agents.schemas import VisionResult
+from meli.agents.research import ResearchAgent, ResearchOutcome, ResearchReport, normalize_url
+from meli.agents.schemas import load_vision_result
 from meli.catalog.client import CatalogClient
 from meli.db.models import CatalogIdentification, PriceRecommendation, Product, ProductStatus, ResearchSource, VisionAnalysis
 from meli.errors import MeliAPIError
+from meli.catalog.matcher import norm
+from meli.db.models import utcnow
+from meli.db.session import as_utc
 from meli.ingest.notes import pricing_inputs
 from meli.pricing.engine import STRATEGY_LABELS, Observation, PricingInput, ars, calculate
 from meli.pricing.exchange import ExchangeRateError, MepRateProvider
@@ -49,6 +53,7 @@ class ProductPricer:
         strategy: str,
         shipping_cost: float,
         min_attribute_confidence: float,
+        research_cache_hours: int = 72,
     ):
         self._sessions = sessions
         self._agent = agent
@@ -59,6 +64,7 @@ class ProductPricer:
         self._strategy = strategy
         self._shipping = shipping_cost
         self._min_confidence = min_attribute_confidence
+        self._cache_ttl = timedelta(hours=research_cache_hours)
 
     def pending_ids(self) -> list[int]:
         """Identificados (en su versión actual) con estado decidido y sin precio calculado,
@@ -88,7 +94,7 @@ class ProductPricer:
                 return PricingReport(product_id, product.folder_path, product.status, message="Primero hay que analizar e identificar el producto.")
             if product.condition is None:
                 return PricingReport(product_id, product.folder_path, product.status, message="Falta confirmar el estado del artículo (info.txt).")
-            result = VisionResult.model_validate(analysis.result)
+            result = load_vision_result(analysis.result)
             base_reasons = (
                 identification_review_reasons(result, self._min_confidence)
                 + list(analysis.condition_decision.get("review_reasons", []))
@@ -96,31 +102,40 @@ class ProductPricer:
             )
             notes = product.seller_notes or {}
             facts = {f: getattr(result, f).value for f in
-                     ("product_type", "brand", "model", "variant", "version", "color", "capacity", "size", "model_number", "barcode")}
+                     ("product_type", "brand", "license", "model", "series_number", "variant", "version", "color",
+                      "capacity", "size", "model_number", "barcode")}
             facts.update(
                 catalog_name=ident.catalog_product_name if ident.catalog_product_id else None,
                 condition=product.condition, cosmetic_grade=product.cosmetic_grade,
+                unbranded=result.unbranded,
+                # Medidas y material ayudan a encontrar parecidos; el costo nunca viaja a la IA
+                seller_notes=notes.get("agent_text") or None,
             )
+            identity = identity_key(product, ident, facts)
             ctx = dict(
                 fingerprint=product.fingerprint, folder=product.folder_path, condition=product.condition,
                 grade=product.cosmetic_grade, defects=[d.severity for d in result.condition.defects],
                 catalog_product_id=ident.catalog_product_id, category_id=ident.category_id,
-                cost=notes.get("cost"), weight=notes.get("weight_g"),
+                cost=notes.get("cost"), weight=notes.get("weight_g"), generic=result.unbranded,
             )
 
-        try:
-            research = self._agent.research(facts)
-        except AgentError as exc:
-            return self._save_error(product_id, str(exc))
+        research = self._reusable_research(identity)
+        if research is None:
+            try:
+                research = self._agent.research(facts)
+            except AgentError as exc:
+                return self._save_error(product_id, str(exc))
 
         steps_extra: list[str] = []
+        if research.reused_from:
+            steps_extra.append(f"Se reutilizó la investigación de precios del {research.reused_from} (sin costo de IA).")
         reasons: list[str] = []
         observations = [
             Observation(
                 source=f.source, url=f.url, price=f.price, currency=f.currency, condition=f.condition,
                 exact_match=f.exact_match, product_title=f.product_title, mismatch_reason=f.mismatch_reason,
                 local=f.is_argentina,
-                verified=normalize_url(f.url) in research.search_urls,
+                verified=normalize_url(f.url) in research.search_urls, similar=f.similar,
             )
             for f in research.report.observations
         ]
@@ -137,7 +152,7 @@ class ProductPricer:
 
         calc = calculate(PricingInput(
             condition=ctx["condition"], cosmetic_grade=ctx["grade"], defect_severities=ctx["defects"],
-            observations=observations, usd_rate=usd, min_sources=self._min_sources,
+            observations=observations, usd_rate=usd, min_sources=self._min_sources, generic=ctx["generic"],
         ))
         reasons += calc.review_reasons
 
@@ -177,6 +192,12 @@ class ProductPricer:
                 recommended_price=chosen["price"] if chosen else None, review_reasons=reasons,
                 pricing_inputs=pricing_inputs(notes),
                 summary=research.report.summary, input_tokens=research.input_tokens, output_tokens=research.output_tokens,
+                cache_read_tokens=research.cache_read_tokens, cache_write_tokens=research.cache_write_tokens,
+                web_searches=research.web_searches, identity_key=identity, research_reused=bool(research.reused_from),
+                research={"report": research.report.model_dump(), "search_urls": sorted(research.search_urls),
+                          "model": research.model,
+                          # Fecha de la búsqueda real: un reuso no extiende el vencimiento
+                          "researched_at": research.researched_at or utcnow().isoformat()},
             )
             rec.sources = [
                 ResearchSource(
@@ -193,6 +214,28 @@ class ProductPricer:
             product.last_error = None
             product.status = ProductStatus.NEEDS_REVIEW if product.review_reasons else ProductStatus.PRICED
             return PricingReport(product_id, ctx["folder"], product.status, rec.recommended_price)
+
+    def _reusable_research(self, identity: str) -> ResearchOutcome | None:
+        """La investigación más reciente del mismo producto, si no venció: se reusa sin pagar de nuevo."""
+        if self._cache_ttl.total_seconds() <= 0:
+            return None
+        with self._sessions() as session:
+            rec = session.scalars(
+                select(PriceRecommendation)
+                .where(PriceRecommendation.identity_key == identity, PriceRecommendation.research.is_not(None))
+                .order_by(PriceRecommendation.id.desc())
+            ).first()
+            if rec is None:
+                return None
+            data = rec.research
+            researched_at = as_utc(datetime.fromisoformat(data["researched_at"])) if data.get("researched_at") else as_utc(rec.created_at)
+        if utcnow() - researched_at > self._cache_ttl:
+            return None
+        return ResearchOutcome(
+            report=ResearchReport.model_validate(data["report"]), search_urls=set(data["search_urls"]),
+            model=data.get("model", ""), reused_from=researched_at.strftime("%d/%m/%Y %H:%M"),
+            researched_at=researched_at.isoformat(),
+        )
 
     def _buy_box(self, catalog_product_id: str | None) -> Observation | None:
         """Precio ganador del catálogo de ML (API oficial), solo con coincidencia exacta."""
@@ -217,3 +260,13 @@ class ProductPricer:
             product = session.get(Product, product_id)
             product.last_error = message
             return PricingReport(product_id, product.folder_path, product.status, message=message)
+
+
+def identity_key(product: Product, ident: CatalogIdentification, facts: dict) -> str:
+    """Qué producto es, para reusar investigaciones: catálogo > marca/modelo/variante > el propio artículo."""
+    if ident.catalog_product_id:
+        return f"catalogo:{ident.catalog_product_id}"
+    if facts.get("unbranded") or not (facts.get("brand") or facts.get("model")):
+        return f"articulo:{product.id}:{product.fingerprint}"  # único: solo se reusa para el mismo artículo
+    fields = ("brand", "license", "model", "series_number", "variant", "version", "color", "capacity", "size")
+    return "producto:" + "|".join(norm(facts.get(f)) for f in fields)

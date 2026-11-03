@@ -15,9 +15,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from meli.agents.condition import CONDITION_LABELS, identification_review_reasons
-from meli.agents.schemas import VisionResult
+from meli.agents.schemas import VisionResult, load_vision_result
 from meli.catalog.client import CatalogClient
-from meli.catalog.matcher import EXACT, MatchResult, match
+from meli.catalog.matcher import EXACT, NOT_APPLICABLE, MatchResult, match
 from meli.catalog.requirements import build_requirements
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
 from meli.errors import MeliAPIError
@@ -40,18 +40,21 @@ class IdentificationReport:
 
 
 def seen_attributes(result: VisionResult) -> dict[str, str | None]:
-    fields = ("brand", "model", "model_number", "color", "capacity", "size", "version", "variant", "barcode")
+    fields = ("brand", "model", "model_number", "series_number", "license", "color", "capacity", "size",
+              "version", "variant", "barcode")
     return {f: getattr(result, f).value for f in fields}
 
 
 def category_query(result: VisionResult) -> str:
-    parts = [result.product_type.value, result.brand.value, result.model.value]
-    return " ".join(p for p in parts if p)
+    """Corta: el predictor de categorías se confunde con descripciones largas."""
+    parts = [result.product_type.value, result.brand.value, result.license.value, result.model.value]
+    return " ".join(dict.fromkeys(p for p in parts if p))
 
 
 def catalog_query(result: VisionResult) -> str:
     # La doc recomienda mandar todos los detalles de la ficha en q para afinar la búsqueda
-    parts = [result.brand.value, result.model.value, *(getattr(result, f).value for f in VARIANT_FIELDS)]
+    parts = [result.brand.value, result.license.value, result.model.value, result.series_number.value,
+             *(getattr(result, f).value for f in VARIANT_FIELDS)]
     return " ".join(dict.fromkeys(p for p in parts if p))
 
 
@@ -87,7 +90,7 @@ class ProductIdentifier:
             ).first()
             if analysis is None:
                 return IdentificationReport(product_id, product.folder_path, product.status, "Primero hay que analizar las fotos.")
-            result = VisionResult.model_validate(analysis.result)
+            result = load_vision_result(analysis.result)
             vision_reasons = identification_review_reasons(result, self._min_confidence) + list(
                 analysis.condition_decision.get("review_reasons", [])
             )
@@ -123,13 +126,17 @@ class ProductIdentifier:
         top = predictions[0] if predictions else None
 
         candidates, by_gtin = [], False
-        if seen["barcode"]:
+        if result.unbranded:
+            # Artículo sin marca (mueble artesanal, genérico): no existe en el catálogo
+            found = MatchResult(NOT_APPLICABLE, None, [], [])
+        elif seen["barcode"]:
             candidates = self._catalog.search_by_identifier(seen["barcode"])
             by_gtin = bool(candidates)
         query = catalog_query(result)
-        if not candidates and (seen["brand"] or seen["model"]):
-            candidates = self._catalog.search_by_text(query, domain_id=top["domain_id"] if top else None)
-        found: MatchResult = match(candidates, seen, by_gtin)
+        if not result.unbranded:
+            if not candidates and (seen["brand"] or seen["model"]):
+                candidates = self._catalog.search_by_text(query, domain_id=top["domain_id"] if top else None)
+            found = match(candidates, seen, by_gtin)
         best = found.best
         # La exigencia de catálogo se mira en todos los candidatos compatibles: si hay varios
         # posibles no se elige ninguno como "best", pero la exigencia igual aplica
@@ -148,7 +155,7 @@ class ProductIdentifier:
             "attributes": {}, "missing_required": [], "conditional_required": [],
             "allowed_conditions": [], "max_title_length": None,
         }
-        if found.level != EXACT:
+        if found.level not in (EXACT, NOT_APPLICABLE):
             reasons += found.reasons
         if top is None:
             reasons.append("No se pudo predecir la categoría de Mercado Libre: faltan datos del producto.")
@@ -200,6 +207,9 @@ class ProductIdentifier:
             for a in product.get("attributes") or []:
                 if a.get("value_name"):
                     merged[a["id"]] = {"name": a.get("name", a["id"]), "value": a["value_name"], "source": "catálogo"}
+        if result.unbranded:
+            # Mercado Libre pide "Genérica" cuando el producto no tiene marca (doc "Características del producto")
+            merged["BRAND"] = {"name": "Marca", "value": "Genérica", "source": "sin marca"}
         for field, attr_id in VISION_TO_MELI.items():
             detected = getattr(result, field)
             if detected.value and detected.confidence >= min_confidence and attr_id not in merged:

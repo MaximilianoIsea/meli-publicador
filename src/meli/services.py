@@ -147,8 +147,8 @@ def build_pricer(services: Services, client: anthropic.Anthropic | None = None) 
     settings = services.settings
     agent = ResearchAgent(
         client or _anthropic_client(settings),
-        model=settings.vision_model,
-        effort=settings.vision_effort,
+        model=settings.research_model or settings.vision_model,
+        effort=settings.research_effort,
         max_searches=settings.research_max_searches,
     )
     fees = FeeCalculator(
@@ -168,4 +168,5 @@ def build_pricer(services: Services, client: anthropic.Anthropic | None = None) 
         strategy=settings.pricing_strategy,
         shipping_cost=settings.pricing_shipping_cost_estimate,
         min_attribute_confidence=settings.min_attribute_confidence,
+        research_cache_hours=settings.research_cache_hours,
     )

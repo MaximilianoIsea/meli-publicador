@@ -93,7 +93,14 @@ class ConditionPolicy:
                     "Confirmalo en info.txt (estado: reacondicionado)."
                 )
             elif suggested == "new":
-                if assessment.packaging != "sellado":
+                if assessment.packaging == "no_visible":
+                    # Muchas cajas (Funko, figuras en blíster) no tienen precinto: no se puede saber por fotos
+                    reasons.append(
+                        "Parece nuevo, pero por fotos no se puede saber si la caja se abrió (muchas, como las "
+                        "de Funko, no tienen precinto). Poné en info.txt 'estado: nuevo' si nunca se abrió, o "
+                        "'estado: caja abierta' si se abrió pero no se usó."
+                    )
+                elif assessment.packaging != "sellado":
                     reasons.append(
                         "Parece nuevo, pero no se ve la caja sellada. Si es nuevo, agregá una foto del "
                         "precinto o confirmalo en info.txt (estado: nuevo). Si nunca se usó pero la caja "
@@ -104,7 +111,12 @@ class ConditionPolicy:
                 else:
                     condition = "new"
             elif suggested == "open_box":
-                if assessment.cosmetic_grade != "sin_uso":
+                if assessment.cosmetic_grade == "no_determinable":
+                    reasons.append(
+                        "Parece 'caja abierta', pero por fotos no se puede ver bien el artículo. Poné en "
+                        "info.txt 'estado: nuevo', 'estado: caja abierta' o 'estado: usado'."
+                    )
+                elif assessment.cosmetic_grade != "sin_uso":
                     reasons.append(
                         "Parece 'caja abierta', pero se ven rastros de uso. Confirmá el estado en info.txt."
                     )
@@ -139,10 +151,15 @@ class ConditionPolicy:
         )
 
 
+def key_attributes(result: VisionResult) -> tuple[str, ...]:
+    """Un artículo sin marca (mueble artesanal, genérico) se identifica solo por qué es."""
+    return ("product_type",) if result.unbranded else KEY_ATTRIBUTES
+
+
 def identification_review_reasons(result: VisionResult, min_confidence: float) -> list[str]:
     """Motivos de revisión por datos de identificación dudosos."""
     reasons = []
-    for name in KEY_ATTRIBUTES:
+    for name in key_attributes(result):
         attr = getattr(result, name)
         label = _ATTRIBUTE_LABELS[name]
         if attr.value is None:
@@ -158,4 +175,5 @@ def identification_review_reasons(result: VisionResult, min_confidence: float) -
 
 def overall_confidence(result: VisionResult) -> float:
     """Confianza de la identificación: el dato clave más débil."""
-    return min(getattr(result, name).confidence if getattr(result, name).value else 0.0 for name in KEY_ATTRIBUTES)
+    names = key_attributes(result)
+    return min(getattr(result, name).confidence if getattr(result, name).value else 0.0 for name in names)

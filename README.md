@@ -101,6 +101,12 @@ notas: funciona perfecto, la batería dura unas 20 horas
 
 - `costo` (opcional): lo que te costó. Se usa para mostrarte tu margen y **nunca se envía a la IA**.
 - `peso` (opcional): peso con embalaje. Mercado Libre lo usa para calcular el cargo fijo exacto.
+- Para **artículos sin marca** (muebles, artesanías), poné las medidas y el material en `notas:`
+  (por ejemplo, `notas: alto 55 cm, ancho 45 cm, madera maciza`). Se usan para buscar artículos
+  parecidos y poner precio, y Mercado Libre las pide como atributos.
+- Para **coleccionables en caja sin precinto** (Funko y similares), poné `estado: nuevo` si nunca
+  se abrió: por fotos no se puede saber. Una foto del código de barras de la caja permite identificarlo
+  exacto en el catálogo.
 
 `estado` acepta `nuevo`, `caja abierta`, `usado` o `reacondicionado`. Si lo indicás, manda tu
 declaración. Si las fotos la contradicen (por ejemplo, declarás "nuevo" y se ve
@@ -165,6 +171,14 @@ código de barras, fotos casi iguales o misma marca y modelo), el producto queda
 te pregunta si son más fotos del mismo artículo, otra unidad nueva o otra unidad usada. Al
 ordenar fotos sueltas, las que son de un artículo ya registrado se proponen para su carpeta.
 
+### Gastar menos en la investigación de precios
+
+- La investigación de un producto se **reusa durante 72 horas** (`RESEARCH_CACHE_HOURS`): cambiar
+  costo o peso, volver a procesar u otra unidad del mismo modelo no la pagan de nuevo.
+- Máximo 5 búsquedas por producto (`RESEARCH_MAX_SEARCHES`) y esfuerzo medio (`RESEARCH_EFFORT`).
+- `RESEARCH_MODEL=claude-sonnet-5-5` reduce el costo por token a la mitad (medí la calidad antes).
+- `./meli costs` muestra cuánto se gastó.
+
 ### Qué se revisa en cada foto
 
 | Aviso | Qué significa |
@@ -197,6 +211,7 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli analyze [números]` | Analiza los pendientes, o los indicados (`--reintentar` incluye los que fallaron) |
 | `meli identify [números]` | Confirma en Mercado Libre: categoría, producto del catálogo, estados admitidos y atributos obligatorios (requiere la cuenta vinculada) |
 | `meli price [números]` | Investiga precios (web + Mercado Libre) y recomienda un precio con su explicación |
+| `meli costs` | Costo estimado de la IA (análisis de fotos e investigación de precios) |
 | `meli products` | Lista los productos y su estado |
 | `meli show <número>` | Detalle: fotos, datos detectados con confianza y estado del artículo |
 | `meli auth login` | Vincula la cuenta (flujo manual: pegás la URL de redirección) |

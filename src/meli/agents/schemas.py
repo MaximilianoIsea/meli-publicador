@@ -50,10 +50,13 @@ class ConditionAssessment(BaseModel):
 
 
 class VisionResult(BaseModel):
-    product_type: Detected
+    product_type: Detected = Field(description="Qué es, en 1 a 4 palabras y sin marca (ej. 'Figura coleccionable', 'Mesa de luz')")
     category_hint: Detected
-    brand: Detected
-    model: Detected
+    brand: Detected = Field(description="Fabricante (Funko, Hasbro, Sony...). Nunca la licencia o franquicia")
+    license: Detected = Field(description="Licencia o franquicia del personaje o diseño (Marvel, DC, Disney...); null si no aplica")
+    model: Detected = Field(description="Nombre corto del modelo o personaje, sin repetir marca, línea ni número")
+    series_number: Detected = Field(description="Número dentro de la colección o línea (ej. el '128' de un Funko Pop #128)")
+    unbranded: bool = Field(description="true si el artículo no tiene marca: artesanal, genérico o de fabricación no identificada")
     variant: Detected
     version: Detected
     color: Detected
@@ -67,3 +70,15 @@ class VisionResult(BaseModel):
     condition: ConditionAssessment
     same_product_in_all_images: bool = Field(description="false si alguna foto parece de otro producto")
     notes_for_reviewer: str = Field(description="Dudas o datos que conviene que confirme una persona")
+
+
+_ADDED_FIELDS = ("license", "series_number")
+
+
+def load_vision_result(data: dict) -> VisionResult:
+    """Lee un análisis guardado; completa los campos agregados después de que se guardó."""
+    data = dict(data)
+    for name in _ADDED_FIELDS:
+        data.setdefault(name, {"value": None, "confidence": 0.0, "evidence": "análisis anterior al campo"})
+    data.setdefault("unbranded", False)
+    return VisionResult.model_validate(data)

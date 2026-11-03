@@ -49,7 +49,10 @@ class Settings(BaseSettings):
     folder_name_max_length: int = 40
 
     # Fase 4: investigación de precios y pricing
-    research_max_searches: int = 8
+    research_model: str = ""  # vacío = el mismo de VISION_MODEL; ej. claude-sonnet-5-5 cuesta la mitad
+    research_effort: str = "medium"  # menos esfuerzo = menos búsquedas y tokens
+    research_max_searches: int = 5
+    research_cache_hours: int = 72  # reusar la investigación del mismo producto sin volver a pagarla
     exchange_rate_url: str = "https://dolarapi.com/v1/dolares/bolsa"  # dólar MEP
     pricing_min_sources: int = 2
     pricing_listing_type: str = "gold_special"  # clásica; gold_pro = premium

@@ -202,6 +202,13 @@ class PriceRecommendation(Base):
     review_reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Costo y peso de info.txt usados en el cálculo: si cambian, se recalcula el precio
     pricing_inputs: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # Reuso de la investigación: mismo producto (identity_key) dentro de RESEARCH_CACHE_HOURS
+    identity_key: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    research: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    research_reused: Mapped[bool | None] = mapped_column(nullable=True)
+    cache_read_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_write_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    web_searches: Mapped[int | None] = mapped_column(Integer, nullable=True)
     summary: Mapped[str] = mapped_column(Text, default="")
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
