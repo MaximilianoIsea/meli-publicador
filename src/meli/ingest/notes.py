@@ -87,6 +87,13 @@ def parse_notes(text: str) -> dict:
     return result
 
 
+def notes_key(notes: dict) -> str:
+    """Huella de lo declarado en info.txt, sin costo ni peso (esos solo cambian el precio)."""
+    import hashlib
+
+    return hashlib.sha256((notes.get("product_text") or "").encode()).hexdigest()
+
+
 def pricing_inputs(notes: dict) -> dict:
     """Datos de info.txt que cambian el precio sin cambiar el producto."""
     return {"cost": notes.get("cost"), "weight_g": notes.get("weight_g")}
@@ -145,3 +152,21 @@ def read_notes(folder: Path) -> dict:
     if not path.exists():
         return {}
     return parse_notes(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def update_notes_file(folder: Path, values: dict[str, str]) -> None:
+    """Escribe respuestas en info.txt: reemplaza la línea de cada clave o la agrega al final.
+
+    Conserva todo lo demás (otras líneas, comentarios). Las claves se comparan sin mayúsculas ni tildes.
+    """
+    path = folder / NOTES_FILENAME
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    pending = {_normalize(k): (k, v) for k, v in values.items() if v}
+    for i, line in enumerate(lines):
+        if ":" in line and not line.lstrip().startswith("#"):
+            key = _normalize(line.split(":", 1)[0])
+            if key in pending:
+                original, value = pending.pop(key)
+                lines[i] = f"{original}: {value}"
+    lines += [f"{k}: {v}" for k, v in pending.values()]
+    path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")

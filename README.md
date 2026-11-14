@@ -171,6 +171,27 @@ código de barras, fotos casi iguales o misma marca y modelo), el producto queda
 te pregunta si son más fotos del mismo artículo, otra unidad nueva o otra unidad usada. Al
 ordenar fotos sueltas, las que son de un artículo ya registrado se proponen para su carpeta.
 
+### Preguntas antes de investigar
+
+Después de analizar las fotos e identificar el producto (lo barato), el sistema arma las
+**preguntas** que faltan, sin usar IA, **antes** de investigar precios (lo caro):
+
+| Nivel | Qué significa | Ejemplos |
+|---|---|---|
+| BLOQUEA | Sin la respuesta no se investiga el precio | Estado de una figura en caja sin precinto; medidas de un mueble sin marca |
+| MEJORA | Mejora la identificación o el precio | Foto del código de barras; material |
+| PUBLICAR | Mercado Libre lo pide para publicar | Atributos obligatorios de la categoría |
+| OPCIONAL | Para tu margen y la comisión exacta | Costo, peso |
+
+- `./meli completar` te pregunta todo con opciones, propone lo que vio la IA y permite aplicar
+  el mismo estado a varios productos. Guarda las respuestas en cada `info.txt` y recalcula.
+- Responder **no vuelve a pagar** el análisis de fotos: la huella del producto depende solo de las
+  fotos. Un cambio en `info.txt` recalcula el estado con código, vuelve a identificar (gratis) y
+  recién después investiga, reusando la investigación si sigue vigente.
+- Antes de investigar se muestra el costo estimado y se pide confirmación (`--si` para saltearla).
+- Las respuestas sobre atributos se guardan con el nombre de Mercado Libre ("Altura: 55 cm"), así
+  sirven también para la publicación.
+
 ### Gastar menos en la investigación de precios
 
 - La investigación de un producto se **reusa durante 72 horas** (`RESEARCH_CACHE_HOURS`): cambiar
@@ -205,12 +226,14 @@ Todos se ejecutan como `./meli <comando>`.
 | Comando | Qué hace |
 |---|---|
 | `meli setup` | Asistente de configuración (credenciales + vinculación) |
-| `meli process` | Ordena las fotos sueltas, escanea `productos/`, analiza, identifica e investiga precios de lo pendiente (`--si` no pide confirmación) |
+| `meli process` | Ordena las fotos sueltas, escanea `productos/`, analiza, identifica, arma las preguntas que faltan e investiga precios de lo que no está bloqueado (`--si` no pide confirmaciones) |
 | `meli organize [carpeta]` | Agrupa fotos sueltas (o una carpeta mezclada) en una subcarpeta por producto |
 | `meli scan` | Solo escanea (detecta carpetas y fotos nuevas, sin IA) |
 | `meli analyze [números]` | Analiza los pendientes, o los indicados (`--reintentar` incluye los que fallaron) |
 | `meli identify [números]` | Confirma en Mercado Libre: categoría, producto del catálogo, estados admitidos y atributos obligatorios (requiere la cuenta vinculada) |
 | `meli price [números]` | Investiga precios (web + Mercado Libre) y recomienda un precio con su explicación |
+| `meli pendientes` | Lista lo que falta en cada producto y actualiza `productos/_PENDIENTES.txt` |
+| `meli completar [números]` | Te pregunta lo que falta producto por producto y lo guarda en cada `info.txt` |
 | `meli costs` | Costo estimado de la IA (análisis de fotos e investigación de precios) |
 | `meli products` | Lista los productos y su estado |
 | `meli show <número>` | Detalle: fotos, datos detectados con confianza y estado del artículo |

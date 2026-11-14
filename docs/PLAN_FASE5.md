@@ -146,3 +146,36 @@ Primera prueba con la cuenta vinculada (`MAXI_ISEA`, tag `user_product_seller`),
   puede venir vacío, y el código ya lo contempla.
 - **`/sites/MLA/listing_prices`** coincide con lo implementado: Clásica 15,5% para Auriculares a
   $ 399.900, sin cargo fijo con logística drop_off y 800 g.
+
+## 5. Requisito: preguntar antes de investigar (pedido del 2026-11-13)
+
+**Motivo:** en la primera prueba real, la investigación de precios fue lo más caro (US$ 0,97 de
+US$ 1,43) y no sirvió para los muebles, porque faltaban sus medidas. Preguntar los datos faltantes
+**antes** de la investigación evita pagar búsquedas que se descartan o se repiten.
+
+**Diseño:**
+1. **Orden:** análisis de fotos (hace falta para saber qué es) → identificación en ML (gratis) →
+   **preguntas** (gratis) → investigación de precios (lo caro).
+2. **Preguntas generadas por código, no por IA:**
+   - el estado que no se pudo confirmar;
+   - los atributos obligatorios reales de la categoría (API de ML);
+   - medidas y material para artículos sin marca;
+   - foto del código de barras para coleccionables sin código;
+   - costo y peso, opcionales.
+   - Cada pregunta tiene un nivel: BLOQUEA / MEJORA / PUBLICAR / OPCIONAL.
+3. **Bloqueo selectivo:** con una pregunta BLOQUEA sin responder, el producto queda en
+   `falta_info` y no se investiga. Las demás se pueden saltear.
+4. **`./meli completar`:**
+   - pregunta producto por producto, con opciones;
+   - propone el valor sugerido por la IA;
+   - permite aplicar la misma respuesta a varios productos;
+   - escribe el `info.txt`.
+
+   `productos/_PENDIENTES.txt` se regenera en cada corrida como resumen.
+5. **Responder no paga IA de nuevo:** la huella del producto depende solo de las fotos. Un cambio en
+   `info.txt` recalcula el estado con la política (código), vuelve a identificar (gratis) y, si
+   corresponde, recalcula el precio. Si la investigación del mismo producto sigue vigente, se reusa.
+6. **Respuestas que sirven dos veces:** las de atributos se guardan con el nombre del atributo de
+   ML ("Altura: 55 cm"), para completar la publicación en la Fase 5 sin volver a preguntar.
+7. **Confirmación de costo:** antes de investigar se muestra "Investigar N producto(s) ≈ US$ X" y
+   se pide confirmación (`--si` para saltearla). Los productos con investigación reutilizable no cuentan.

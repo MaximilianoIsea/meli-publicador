@@ -21,6 +21,7 @@ from meli.catalog.matcher import EXACT, NOT_APPLICABLE, MatchResult, match
 from meli.catalog.requirements import build_requirements
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
 from meli.errors import MeliAPIError
+from meli.orchestrator.questions import normalize_key
 from meli.orchestrator.related import find_related, related_review_reasons
 
 log = logging.getLogger(__name__)
@@ -69,14 +70,15 @@ class ProductIdentifier:
         with self._sessions() as session:
             products = session.scalars(
                 select(Product)
-                .where(Product.status.in_([ProductStatus.ANALYZED, ProductStatus.NEEDS_REVIEW]))
+                .where(Product.status.in_([ProductStatus.ANALYZED, ProductStatus.NEEDS_REVIEW, ProductStatus.MISSING_INFO]))
                 .order_by(Product.id)
             )
             pending = []
             for p in products:
                 analyzed = any(a.fingerprint == p.fingerprint for a in p.analyses)
-                identified = any(i.fingerprint == p.fingerprint for i in p.identifications)
-                if analyzed and not identified:
+                current = [i for i in p.identifications if i.fingerprint == p.fingerprint]
+                # También si cambió info.txt: el estado declarado cambia estados admitidos y atributos
+                if analyzed and (not current or current[-1].notes_hash != p.notes_hash):
                     pending.append(p.id)
             return pending
 
@@ -95,9 +97,11 @@ class ProductIdentifier:
                 analysis.condition_decision.get("review_reasons", [])
             )
             fingerprint, condition, folder = product.fingerprint, product.condition, product.folder_path
+            notes_hash = product.notes_hash
+            declared = (product.seller_notes or {}).get("extra") or {}
 
         try:
-            data = self._lookup(result, condition)
+            data = self._lookup(result, condition, declared)
         except MeliAPIError as exc:
             message = f"Error consultando Mercado Libre ({exc.status_code}): {exc.message or exc.error}"
             with self._sessions.begin() as session:
@@ -107,7 +111,7 @@ class ProductIdentifier:
 
         with self._sessions.begin() as session:
             product = session.get(Product, product_id)
-            ident = CatalogIdentification(product_id=product_id, fingerprint=fingerprint, **data)
+            ident = CatalogIdentification(product_id=product_id, fingerprint=fingerprint, notes_hash=notes_hash, **data)
             session.add(ident)
             if product.fingerprint != fingerprint:
                 return IdentificationReport(product_id, folder, product.status, "La carpeta cambió durante la identificación.")
@@ -118,7 +122,7 @@ class ProductIdentifier:
             return IdentificationReport(product_id, folder, product.status)
 
     # ------------------------------------------------------------------
-    def _lookup(self, result: VisionResult, condition: str | None) -> dict:
+    def _lookup(self, result: VisionResult, condition: str | None, declared: dict | None = None) -> dict:
         reasons: list[str] = []
         seen = seen_attributes(result)
 
@@ -166,6 +170,12 @@ class ProductIdentifier:
             self._catalog.category(top["category_id"]), self._catalog.category_attributes(top["category_id"]), condition
         )
         attributes = self._merge_attributes(result, condition, candidates, found, self._min_confidence)
+        # Lo que el vendedor respondió en info.txt con el nombre del atributo ("Altura: 55 cm")
+        by_name = {normalize_key(k): v for k, v in (declared or {}).items()}
+        for entry in reqs.required + reqs.conditional:
+            value = by_name.get(normalize_key(entry["name"]))
+            if value and entry["id"] not in attributes:
+                attributes[entry["id"]] = {"name": entry["name"], "value": value, "source": "vendedor"}
         data.update(
             category_id=reqs.category_id,
             category_name=reqs.category_name,

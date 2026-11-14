@@ -199,7 +199,7 @@ def test_price_command_and_show(sessions, root, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cli_products, "open_pricer", fake_open)
     runner = CliRunner()
 
-    result = runner.invoke(app, ["price"])
+    result = runner.invoke(app, ["price", "--si"])
     assert result.exit_code == 0, result.output
     assert "Con precio" in result.output
 

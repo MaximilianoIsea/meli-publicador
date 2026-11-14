@@ -81,7 +81,8 @@ class ProductPricer:
                 if not any(i.fingerprint == p.fingerprint for i in p.identifications):
                     continue
                 current = [r for r in p.price_recommendations if r.fingerprint == p.fingerprint]
-                if not current or current[-1].pricing_inputs != pricing_inputs(p.seller_notes or {}):
+                if (not current or current[-1].pricing_inputs != pricing_inputs(p.seller_notes or {})
+                        or current[-1].notes_hash != p.notes_hash):
                     pending.append(p.id)
             return pending
 
@@ -113,7 +114,7 @@ class ProductPricer:
             )
             identity = identity_key(product, ident, facts)
             ctx = dict(
-                fingerprint=product.fingerprint, folder=product.folder_path, condition=product.condition,
+                fingerprint=product.fingerprint, notes_hash=product.notes_hash, folder=product.folder_path, condition=product.condition,
                 grade=product.cosmetic_grade, defects=[d.severity for d in result.condition.defects],
                 catalog_product_id=ident.catalog_product_id, category_id=ident.category_id,
                 cost=notes.get("cost"), weight=notes.get("weight_g"), generic=result.unbranded,
@@ -190,7 +191,7 @@ class ProductPricer:
                 exchange_rate=usd.to_dict() if usd else None, specs=verified_specs,
                 steps=calc.steps + steps_extra, strategies=strategies, strategy=self._strategy,
                 recommended_price=chosen["price"] if chosen else None, review_reasons=reasons,
-                pricing_inputs=pricing_inputs(notes),
+                pricing_inputs=pricing_inputs(notes), notes_hash=ctx["notes_hash"],
                 summary=research.report.summary, input_tokens=research.input_tokens, output_tokens=research.output_tokens,
                 cache_read_tokens=research.cache_read_tokens, cache_write_tokens=research.cache_write_tokens,
                 web_searches=research.web_searches, identity_key=identity, research_reused=bool(research.reused_from),
@@ -214,6 +215,34 @@ class ProductPricer:
             product.last_error = None
             product.status = ProductStatus.NEEDS_REVIEW if product.review_reasons else ProductStatus.PRICED
             return PricingReport(product_id, ctx["folder"], product.status, rec.recommended_price)
+
+    def needs_research(self, product_id: int) -> bool:
+        """True si calcular el precio requiere una investigación nueva (paga); False si hay una vigente."""
+        with self._sessions() as session:
+            product = session.get(Product, product_id)
+            analysis = _current(session, VisionAnalysis, product)
+            ident = _current(session, CatalogIdentification, product)
+            if analysis is None or ident is None or product.condition is None:
+                return False
+            result = load_vision_result(analysis.result)
+            facts = {f: getattr(result, f).value for f in
+                     ("brand", "license", "model", "series_number", "variant", "version", "color", "capacity", "size")}
+            facts["unbranded"] = result.unbranded
+            identity = identity_key(product, ident, facts)
+        return self._reusable_research(identity) is None
+
+    def estimated_research_cost(self) -> float:
+        """Costo promedio de una investigación nueva, según el historial (o US$ 0,35 sin historial)."""
+        from meli.pricing.api_costs import Usage
+
+        with self._sessions() as session:
+            recs = list(session.scalars(
+                select(PriceRecommendation).where(PriceRecommendation.research_reused.is_not(True))
+                .where(PriceRecommendation.input_tokens.is_not(None)).order_by(PriceRecommendation.id.desc()).limit(20)
+            ))
+        costs = [Usage(r.input_tokens or 0, r.output_tokens or 0, r.cache_read_tokens or 0, r.cache_write_tokens or 0,
+                       r.web_searches or 0).cost(r.model or "") for r in recs if (r.input_tokens or 0) > 0]
+        return sum(costs) / len(costs) if costs else 0.35
 
     def _reusable_research(self, identity: str) -> ResearchOutcome | None:
         """La investigación más reciente del mismo producto, si no venció: se reusa sin pagar de nuevo."""
@@ -267,6 +296,7 @@ def identity_key(product: Product, ident: CatalogIdentification, facts: dict) ->
     if ident.catalog_product_id:
         return f"catalogo:{ident.catalog_product_id}"
     if facts.get("unbranded") or not (facts.get("brand") or facts.get("model")):
-        return f"articulo:{product.id}:{product.fingerprint}"  # único: solo se reusa para el mismo artículo
+        # Único: se reusa solo para el mismo artículo con las mismas notas (medidas, material)
+        return f"articulo:{product.id}:{product.fingerprint}:{product.notes_hash}"
     fields = ("brand", "license", "model", "series_number", "variant", "version", "color", "capacity", "size")
     return "producto:" + "|".join(norm(facts.get(f)) for f in fields)

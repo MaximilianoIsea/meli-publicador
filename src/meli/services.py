@@ -114,6 +114,16 @@ def build_organizer(settings: Settings, client: anthropic.Anthropic | None = Non
     )
 
 
+def build_refresher(settings: Settings, sessions: sessionmaker[Session]) -> ProductAnalyzer:
+    """Analizador sin IA: solo recalcula el estado cuando cambia info.txt."""
+    policy = ConditionPolicy(
+        new_min_confidence=settings.condition_new_min_confidence,
+        used_min_confidence=settings.condition_used_min_confidence,
+    )
+    return ProductAnalyzer(sessions, settings.products_dir, None, policy, max_images=settings.vision_max_images,
+                           min_attribute_confidence=settings.min_attribute_confidence)
+
+
 def build_analyzer(
     settings: Settings, sessions: sessionmaker[Session], client: anthropic.Anthropic | None = None
 ) -> ProductAnalyzer:

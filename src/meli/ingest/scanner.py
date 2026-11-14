@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from meli.db.models import ImageFingerprint, Product, ProductImage, ProductStatus
 from meli.ingest.images import IMAGE_EXTENSIONS, ISSUE_DUPLICATE, ImageReport, inspect_image
-from meli.ingest.notes import NOTES_FILENAME, NotesError, pricing_inputs, read_notes
+from meli.ingest.notes import NOTES_FILENAME, NotesError, notes_key, pricing_inputs, read_notes
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +36,7 @@ class ScanSummary:
     missing: list[str] = field(default_factory=list)
     errors: list[tuple[str, str]] = field(default_factory=list)
     repriced: list[str] = field(default_factory=list)  # solo cambió costo o peso
+    notes_updated: list[str] = field(default_factory=list)  # cambió info.txt: se recalcula sin analizar fotos
 
 
 def _sha(text: str) -> str:
@@ -142,15 +143,32 @@ class FolderScanner:
 
         reports = self._inspect(files)
         # images_signature (solo fotos usables) sirve para detectar duplicados y carpetas renombradas;
-        # fingerprint (todas las fotos + info.txt) decide si hay que volver a analizar.
+        # fingerprint (solo las fotos) decide si hay que volver a analizar con IA. Los cambios de
+        # info.txt se resuelven sin IA: recálculo del estado, identificación y precio.
         usable_hashes = sorted({r.sha256 for r in reports if r.usable})
         images_signature = _sha("\n".join(usable_hashes)) if usable_hashes else ""
-        all_hashes = "\n".join(sorted(f"{r.filename}:{r.sha256}" for r in reports))
-        fingerprint = _sha(all_hashes + "\n" + (notes_error or notes.get("product_text", notes.get("raw", ""))))
+        fingerprint = _sha("\n".join(sorted(f"{r.filename}:{r.sha256}" for r in reports)))
+        new_notes_hash = _sha("error:" + notes_error) if notes_error else notes_key(notes)
 
         if product is not None and product.fingerprint == fingerprint:
             product.stat_signature = stat_signature  # p. ej. se tocó la fecha de un archivo
-            if pricing_inputs(notes) != pricing_inputs(product.seller_notes or {}):
+            if notes_error:
+                if product.notes_hash != new_notes_hash:
+                    product.notes_hash = new_notes_hash
+                    product.status = ProductStatus.ANALYSIS_ERROR
+                    product.last_error = notes_error
+                    summary.errors.append((name, notes_error))
+                else:
+                    summary.unchanged.append(name)
+                return
+            if product.status == ProductStatus.ANALYSIS_ERROR and NOTES_FILENAME in (product.last_error or ""):
+                product.last_error = None  # se corrigió el info.txt
+                product.status = restored_status(product)
+            if new_notes_hash != product.notes_hash:
+                product.seller_notes = notes
+                product.notes_hash = new_notes_hash
+                summary.notes_updated.append(name)
+            elif pricing_inputs(notes) != pricing_inputs(product.seller_notes or {}):
                 product.seller_notes = notes  # costo o peso: se recalcula el precio, sin volver a analizar
                 summary.repriced.append(name)
             else:
@@ -178,6 +196,7 @@ class FolderScanner:
         product.fingerprint = fingerprint
         product.images_signature = images_signature
         product.seller_notes = notes
+        product.notes_hash = new_notes_hash
         product.review_reasons = []
         product.last_error = None
         product.duplicate_of_id = None

@@ -244,7 +244,7 @@ def test_hidden_and_underscore_folders_and_non_images_are_ignored(scanner, sessi
         assert [i.filename for i in session.scalars(select(Product)).one().images] == ["a.jpg"]
 
 
-def test_notes_are_stored_and_editing_them_triggers_reanalysis(scanner, sessions, root, clock):
+def test_notes_are_stored_and_editing_them_does_not_reanalyze_photos(scanner, sessions, root, clock):
     photo(root, "auriculares", "a.jpg", clock=clock)
     notes = root / "auriculares" / "info.txt"
     notes.write_text("estado: usado\n")
@@ -258,10 +258,10 @@ def test_notes_are_stored_and_editing_them_triggers_reanalysis(scanner, sessions
     os.utime(notes, (clock.now - 30, clock.now - 30))
     summary = scanner.scan()
 
-    assert summary.changed == ["auriculares"]
+    assert summary.notes_updated == ["auriculares"] and summary.changed == []
     product = products(sessions)["auriculares"]
     assert product.seller_notes["condition"] == "new"
-    assert product.status == ProductStatus.PENDING_ANALYSIS
+    assert product.status == ProductStatus.ANALYZED  # sin volver a pagar el análisis de fotos
 
 
 def test_invalid_notes_put_product_in_error_with_clear_message(scanner, sessions, root, clock):

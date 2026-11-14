@@ -300,6 +300,18 @@ estrategias, cotización).
   mismo GTIN, fotos casi idénticas (dHash, distancia ≤ 6) o misma marca y modelo. Si coincide, va
   a revisión preguntando si son más fotos, otra unidad nueva (sumar stock) u otra unidad usada.
 
+### Preguntas antes de investigar (código, sin LLM)
+
+- **Orden:** fotos → identificación → **preguntas** → precio.
+- **Origen de las preguntas:** estado sin decidir, atributos obligatorios de la categoría, medidas
+  y material de artículos sin marca, foto del código de barras de coleccionables, costo y peso.
+- **Niveles:** BLOQUEA / MEJORA / PUBLICAR / OPCIONAL. Con BLOQUEA sin responder, estado
+  `falta_info` y sin investigación (para artículos sin marca, las medidas bloquean).
+- **Comandos:** `pendientes` (y `_PENDIENTES.txt`) y `completar` interactivo, con opciones, valor
+  sugerido por la IA y respuesta en lote; escribe `info.txt`.
+- **Huella del producto solo por fotos:** un cambio de `info.txt` se recalcula sin IA (`notes_hash`).
+- **Confirmación del costo estimado** antes de investigar.
+
 ### Agentes pendientes
 
 - **Listing Agent:** título o `family_name` y descripción, solo con datos verificados e

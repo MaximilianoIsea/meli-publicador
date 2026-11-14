@@ -5,8 +5,8 @@ Fase 2: productos (una carpeta = un producto), sus imágenes y los análisis de 
 Fase 3: identificación contra el catálogo y la categoría de Mercado Libre.
 Fase 4: investigación de precios, fuentes y recomendación de precio.
 
-Sin migraciones todavía: cada fase agrega tablas nuevas en lugar de columnas, para que
-`create_all` no rompa bases existentes.
+Migraciones livianas (db/session.py): las columnas nuevas tienen que ser nullable y se agregan
+solas a las bases existentes.
 """
 
 from datetime import UTC, datetime
@@ -59,6 +59,7 @@ class ProductStatus:
     NO_IMAGES = "sin_imagenes"
     DUPLICATE = "duplicado"
     FOLDER_MISSING = "carpeta_no_encontrada"
+    MISSING_INFO = "falta_info"  # hay preguntas que bloquean la investigación de precios
 
 
 class Product(Base):
@@ -75,6 +76,8 @@ class Product(Base):
     duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
 
     seller_notes: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # Huella de info.txt (sin costo ni peso): si cambia se recalcula sin volver a analizar las fotos
+    notes_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Resultado consolidado del último análisis
     detected_product: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -134,6 +137,7 @@ class VisionAnalysis(Base):
     model: Mapped[str] = mapped_column(String(64))
     result: Mapped[dict[str, Any]] = mapped_column(JSON)
     condition_decision: Mapped[dict[str, Any]] = mapped_column(JSON)
+    notes_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -170,6 +174,7 @@ class CatalogIdentification(Base):
     allowed_conditions: Mapped[list[str]] = mapped_column(JSON, default=list)
     max_title_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     review_reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
+    notes_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     product: Mapped[Product] = relationship(back_populates="identifications")
@@ -209,6 +214,7 @@ class PriceRecommendation(Base):
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_write_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     web_searches: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notes_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     summary: Mapped[str] = mapped_column(Text, default="")
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)

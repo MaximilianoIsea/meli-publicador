@@ -445,7 +445,32 @@ Todo queda guardado:
 
 ---
 
-## 6. Agentes pendientes (contrato previsto)
+## 6. Preguntas antes de investigar (código, sin LLM)
+
+`src/meli/orchestrator/questions.py`, requisito del 2026-11-13. El orden de `process` es: análisis
+de fotos (IA, solo fotos nuevas) → cambios de `info.txt` (sin IA) → identificación (gratis) →
+**preguntas** → precio (IA, solo si no hay preguntas BLOQUEA).
+
+- **Generación por código:**
+  - **Estado sin decidir:** BLOQUEA, con el valor sugerido por la visión.
+  - **Atributos obligatorios de la categoría:** PUBLICAR. Para un artículo sin marca, las medidas
+    BLOQUEAN, porque sin ellas la búsqueda de parecidos no sirve.
+  - **Material de un artículo sin marca:** MEJORA.
+  - **Coleccionable sin código de barras:** foto del código, MEJORA.
+  - **Costo y peso:** OPCIONAL.
+- Con alguna pregunta BLOQUEA, el producto queda en `falta_info` y no se investiga. Los que solo
+  tienen opcionales no se listan.
+- **Respuestas:** `update_notes_file` las escribe en `info.txt` sin tocar el resto. Las de atributos
+  usan el nombre del atributo de ML y la identificación las incorpora con origen "vendedor".
+- **Sin IA al responder:** la huella del producto es solo de fotos. `notes_hash` (info.txt sin costo
+  ni peso) en producto, análisis, identificación y precio decide qué recalcular:
+  - `refresh_from_notes` recalcula la política de estado;
+  - la identificación se repite si cambió `notes_hash`;
+  - el precio se repite si cambió `notes_hash`, el costo o el peso.
+- **Costo:** antes de investigar se estima cuántos productos necesitan una investigación nueva
+  (`needs_research`), multiplicado por el costo promedio histórico, y se pide confirmación.
+
+## 7. Agentes pendientes (contrato previsto)
 
 - **Fotos desde Google Drive (Fase 5):** no es un agente. Es una fuente de fotos que se
   sincroniza a una copia local, así los agentes funcionan igual. Ver `docs/PLAN_FASE5.md`.

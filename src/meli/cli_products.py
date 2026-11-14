@@ -1,4 +1,4 @@
-"""Comandos de productos: organize, scan, analyze, identify, price, process, products, show."""
+"""Comandos de productos: organize, scan, analyze, identify, pendientes, completar, price, process, products, show."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,7 +18,9 @@ from meli.ingest.organizer import REVIEW_FOLDER, OrganizePlan
 from meli.ingest.scanner import ScanSummary
 from meli.logging_setup import setup_logging
 from meli.prompts import confirm
+from meli.ingest.notes import NotesError, _parse_amount, _parse_weight, parse_notes, update_notes_file
 from meli.orchestrator.identification import ProductIdentifier
+from meli.orchestrator.questions import BLOCKS, OPTIONAL, PENDING_FILENAME, ProductQuestions, QuestionPlanner
 from meli.orchestrator.related import existing_products
 from meli.pricing.engine import ars
 from meli.services import (
@@ -28,6 +30,7 @@ from meli.services import (
     build_identifier,
     build_organizer,
     build_pricer,
+    build_refresher,
     build_scanner,
     build_services,
     has_anthropic_credentials,
@@ -43,6 +46,7 @@ STATUS_LABELS = {
     ProductStatus.NO_IMAGES: ("Sin fotos válidas", "red"),
     ProductStatus.DUPLICATE: ("Duplicado", "magenta"),
     ProductStatus.FOLDER_MISSING: ("Carpeta no encontrada", "red"),
+    ProductStatus.MISSING_INFO: ("Falta información", "yellow"),
 }
 
 
@@ -66,6 +70,8 @@ def _print_scan(summary: ScanSummary) -> None:
         typer.echo(f"  → renombrado:  {old} → {new}")
     for name, original in summary.duplicates:
         typer.secho(f"  = duplicado:   {name} (mismas fotos que {original}, no se analiza)", fg="magenta")
+    for name in summary.notes_updated:
+        typer.echo(f"  i info.txt:    {name} (se recalcula sin volver a analizar las fotos)")
     for name in summary.repriced:
         typer.echo(f"  $ costo/peso:  {name} (se recalcula el precio, sin volver a analizar)")
     for name in summary.settling:
@@ -201,7 +207,40 @@ def open_pricer(settings: Settings):
         yield build_pricer(services) if services else None
 
 
-def _run_price(settings: Settings, ids: list[int] | None) -> None:
+def _run_refresh(settings: Settings) -> None:
+    """Cambios en info.txt: recalcula el estado con la política, sin volver a analizar las fotos."""
+    engine, sessions = build_database(settings)
+    try:
+        refresher = build_refresher(settings, sessions)
+        ids = refresher.notes_changed_ids()
+        if ids:
+            typer.echo(f"Recalculando {len(ids)} producto(s) por cambios en info.txt (sin IA)...")
+            for product_id in ids:
+                report = refresher.refresh_from_notes(product_id)
+                typer.echo(f"  #{product_id} {report.folder}: {_status(report.status)}")
+            typer.echo()
+    finally:
+        engine.dispose()
+
+
+def _run_questions(settings: Settings) -> list[ProductQuestions]:
+    engine, sessions = build_database(settings)
+    try:
+        pending = QuestionPlanner(sessions, settings.products_dir).update()
+    finally:
+        engine.dispose()
+    blocking = [pq for pq in pending if pq.blocking]
+    if pending:
+        typer.secho(
+            f"{len(pending)} producto(s) con información pendiente"
+            + (f" ({len(blocking)} sin precio hasta que respondas)" if blocking else "")
+            + f". Respondé con ./meli completar · resumen en {settings.products_dir}/{PENDING_FILENAME}",
+            fg="yellow",
+        )
+    return pending
+
+
+def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False) -> None:
     with open_pricer(settings) as pricer:
         if pricer is None:
             return
@@ -209,7 +248,18 @@ def _run_price(settings: Settings, ids: list[int] | None) -> None:
         if not targets:
             typer.echo("No hay productos para investigar precios.")
             return
-        typer.echo(f"Investigando precios de {len(targets)} producto(s) (búsqueda web + Mercado Libre)...")
+        to_research = [pid for pid in targets if pricer.needs_research(pid)]
+        if to_research:
+            estimate = len(to_research) * pricer.estimated_research_cost()
+            reused = len(targets) - len(to_research)
+            typer.echo(
+                f"Investigar {len(to_research)} producto(s) ≈ US$ {estimate:.2f}"
+                + (f" ({reused} reusan una investigación vigente, sin costo)" if reused else "")
+            )
+            if not yes and not confirm("¿Seguimos?", default=True):
+                typer.echo("No se investigó nada. Cuando quieras: ./meli price")
+                return
+        typer.echo(f"Calculando precios de {len(targets)} producto(s) (búsqueda web + Mercado Libre)...")
         try:
             for product_id in targets:
                 typer.echo(f"  #{product_id} ...", nl=False)
@@ -286,27 +336,55 @@ def register(app: typer.Typer) -> None:
         _run_identify(_settings(), ids)
 
     @app.command()
+    def pendientes() -> None:
+        """Lista lo que falta en cada producto y actualiza productos/_PENDIENTES.txt."""
+        settings = _settings()
+        pending = _run_questions(settings)
+        if not pending:
+            typer.echo("No hay información pendiente.")
+            return
+        for pq in pending:
+            typer.secho(f"\n#{pq.product_id} {pq.name}  ({pq.folder})", bold=True)
+            for q in pq.questions:
+                typer.echo(f"  [{q.level}] {q.label}" + (f" · {q.help}" if q.help else ""))
+
+    @app.command()
+    def completar(
+        ids: list[int] = typer.Argument(None, help="Números de producto. Sin números: todos los que tienen pendientes."),
+        opcionales: bool = typer.Option(True, "--opcionales/--sin-opcionales", help="Preguntar también costo y peso."),
+    ) -> None:
+        """Responde lo que falta producto por producto y lo guarda en el info.txt de cada carpeta."""
+        settings = _settings()
+        engine, sessions = build_database(settings)
+        try:
+            pending = QuestionPlanner(sessions, settings.products_dir).update()
+        finally:
+            engine.dispose()
+        pending = [pq for pq in pending if not ids or pq.product_id in ids]
+        if not pending:
+            typer.echo("No hay información pendiente.")
+            return
+        _ask_all(settings, pending, opcionales)
+        if confirm("¿Recalculo ahora con los datos nuevos?", default=True):
+            _run_pipeline(settings, False, False)
+
+    @app.command()
     def price(
         ids: list[int] = typer.Argument(None, help="Números de producto. Sin números: todos los identificados pendientes."),
+        si: bool = typer.Option(False, "--si", help="Investiga sin pedir confirmación del costo."),
     ) -> None:
         """Investiga precios en la web y en Mercado Libre y recomienda un precio con su explicación."""
-        _run_price(_settings(), ids)
+        _run_price(_settings(), ids, si)
 
     @app.command()
     def process(
         reintentar: bool = typer.Option(False, "--reintentar", help="Incluye los que terminaron con error."),
-        si: bool = typer.Option(False, "--si", help="Ordena las fotos sueltas sin pedir confirmación."),
+        si: bool = typer.Option(False, "--si", help="Sin confirmaciones: ordena las fotos e investiga precios directamente."),
     ) -> None:
-        """Ordena las fotos sueltas, escanea, analiza, identifica e investiga precios de lo pendiente."""
+        """Ordena las fotos sueltas, escanea, analiza, identifica, pregunta lo que falta e investiga precios."""
         settings = _settings()
         _run_organize(settings, None, si)
-        _run_scan(settings)
-        typer.echo()
-        _run_analyze(settings, None, reintentar)
-        typer.echo()
-        _run_identify(settings, None)
-        typer.echo()
-        _run_price(settings, None)
+        _run_pipeline(settings, reintentar, si)
 
     @app.command()
     def products() -> None:
@@ -486,3 +564,80 @@ def _print_pricing(rec) -> None:
             typer.echo(f"        Descartado: {src.discard_reason}")
     if rec.summary:
         typer.echo(f"  Resumen de la búsqueda: {rec.summary}")
+
+
+def _run_pipeline(settings: Settings, retry_errors: bool, yes: bool) -> None:
+    """Escaneo → análisis (IA, solo fotos nuevas) → cambios de info.txt (sin IA) → identificación →
+    preguntas → precio (IA, solo si no falta información que lo bloquee)."""
+    _run_scan(settings)
+    typer.echo()
+    _run_analyze(settings, None, retry_errors)
+    typer.echo()
+    _run_refresh(settings)
+    _run_identify(settings, None)
+    typer.echo()
+    _run_questions(settings)
+    typer.echo()
+    _run_price(settings, None, yes)
+
+
+def _ask(question) -> str | None:
+    """Pregunta una sola cosa. Enter = saltear. Devuelve el valor para info.txt."""
+    suffix = f" · {question.help}" if question.help else ""
+    typer.echo(f"  [{question.level}] {question.label}{suffix}")
+    if question.kind == "photo":
+        typer.echo("      (sacá la foto y dejala en la carpeta del producto)")
+        return None
+    if question.kind == "choice":
+        for i, option in enumerate(question.options, start=1):
+            mark = "  ← sugerido" if option == question.suggestion else ""
+            typer.echo(f"      {i}) {option}{mark}")
+    while True:
+        default = ""
+        if question.kind == "choice" and question.suggestion:
+            default = str(question.options.index(question.suggestion) + 1)
+        answer = typer.prompt("      >", default=default, show_default=bool(default)).strip()
+        if not answer:
+            return None
+        if question.kind == "choice":
+            if answer.isdigit() and 1 <= int(answer) <= len(question.options):
+                return question.options[int(answer) - 1]
+            try:
+                if parse_notes(f"estado: {answer}").get("condition"):
+                    return answer
+            except NotesError:
+                pass
+            typer.echo("      Elegí un número de la lista (o Enter para saltear).")
+            continue
+        if question.kind == "amount" and _parse_amount(answer) is None:
+            typer.echo("      Escribí solo el número, ej. 250000.")
+            continue
+        if question.kind == "weight" and _parse_weight(answer) is None:
+            typer.echo("      Escribí el peso con unidad, ej. 800 g o 1,2 kg.")
+            continue
+        return answer
+
+
+def _ask_all(settings: Settings, pending: list[ProductQuestions], include_optional: bool) -> None:
+    batch_condition: str | None = None
+    for index, pq in enumerate(pending):
+        typer.secho(f"\n#{pq.product_id} {pq.name}  ({pq.folder})", bold=True)
+        answers: dict[str, str] = {}
+        for question in pq.questions:
+            if question.level == OPTIONAL and not include_optional:
+                continue
+            if question.key == "estado" and batch_condition:
+                answers["estado"] = batch_condition
+                typer.echo(f"  [{BLOCKS}] Estado: {batch_condition} (respuesta en lote)")
+                continue
+            value = _ask(question)
+            if value is None:
+                continue
+            answers[question.key] = value
+            others = [p for p in pending[index + 1:] if any(q.key == "estado" for q in p.questions)]
+            if question.key == "estado" and others and batch_condition is None:
+                if confirm(f"      ¿Usar '{value}' también para los otros {len(others)} producto(s) sin estado?", default=False):
+                    batch_condition = value
+        if answers:
+            update_notes_file(settings.products_dir / pq.folder, answers)
+            typer.secho(f"  Guardado en {pq.folder}/info.txt", fg="green")
