@@ -175,3 +175,19 @@ def test_new_analysis_of_same_photos_triggers_identification_and_pricing(session
     assert ident.pending_ids() == [pid]
     ident.identify(pid)
     assert pr.pending_ids() == [pid]
+
+
+def test_branded_item_without_readable_brand_asks_manufacturer(sessions, root):  # noqa: F811
+    result = vision_result(brand=NONE, license=detected("Marvel"), model=detected("Iron Man"))
+    pid = ready(sessions, root, result, notes="estado: nuevo")
+    keys = {q.key: q.level for q in questions(sessions, root, pid).questions}
+    assert keys["Marca"] == IMPROVES
+
+
+def test_declared_brand_is_used_to_search_the_catalog(sessions, root):  # noqa: F811
+    result = vision_result(brand=NONE, license=detected("Marvel"), model=detected("Iron Man"))
+    pid = analyzed_product(sessions, root, result, notes="estado: nuevo\nMarca: Diamond Select")
+    catalog = FakeCatalog(by_text=[])
+    identifier(sessions, catalog).identify(pid)
+    text_queries = [c[1] for c in catalog.calls if c[0] == "text"]
+    assert text_queries and "Diamond Select" in text_queries[0]

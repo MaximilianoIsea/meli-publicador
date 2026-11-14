@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from meli.agents.condition import CONDITION_LABELS, identification_review_reasons
-from meli.agents.schemas import VisionResult, load_vision_result
+from meli.agents.schemas import Detected, VisionResult, load_vision_result
 from meli.catalog.client import CatalogClient
 from meli.catalog.matcher import EXACT, NOT_APPLICABLE, MatchResult, match
 from meli.catalog.requirements import build_requirements
@@ -104,6 +104,10 @@ class ProductIdentifier:
             fingerprint, condition, folder = product.fingerprint, product.condition, product.folder_path
             notes_hash = product.notes_hash
             declared = (product.seller_notes or {}).get("extra") or {}
+            # La marca que declara el vendedor (pregunta "Marca") se usa para buscar en el catálogo
+            declared_brand = next((v for k, v in declared.items() if normalize_key(k) in ("marca", "fabricante")), None)
+            if declared_brand and not result.brand.value:
+                result.brand = Detected(value=declared_brand, confidence=1.0, evidence="declarada por el vendedor")
 
         try:
             data = self._lookup(result, condition, declared)

@@ -93,6 +93,12 @@ def build_questions(product: Product, result: VisionResult, ident: CatalogIdenti
             help="Con el código el producto se identifica exacto en el catálogo. Dejá la foto en la carpeta.",
         ))
 
+    if not result.unbranded and not result.brand.value and not ({"marca", "fabricante"} & done):
+        questions.append(Question(
+            "Marca", "Marca (fabricante)", IMPROVES,
+            help="Suele estar en el dorso o la base de la caja (ej. Hasbro, Diamond Select). Mejora la búsqueda en el catálogo.",
+        ))
+
     if result.unbranded and "material" not in done:
         questions.append(Question("material", "Material", IMPROVES, help="Sirve para buscar artículos parecidos."))
 
