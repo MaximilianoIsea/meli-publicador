@@ -1,5 +1,6 @@
 """Comandos de productos: organize, scan, analyze, identify, pendientes, completar, price, process, products, show."""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -223,14 +224,14 @@ def _run_refresh(settings: Settings) -> None:
         engine.dispose()
 
 
-def _run_questions(settings: Settings) -> list[ProductQuestions]:
+def _run_questions(settings: Settings, quiet: bool = False) -> list[ProductQuestions]:
     engine, sessions = build_database(settings)
     try:
         pending = QuestionPlanner(sessions, settings.products_dir).update()
     finally:
         engine.dispose()
     blocking = [pq for pq in pending if pq.blocking]
-    if pending:
+    if pending and not quiet:
         typer.secho(
             f"{len(pending)} producto(s) con información pendiente"
             + (f" ({len(blocking)} sin precio hasta que respondas)" if blocking else "")
@@ -579,6 +580,7 @@ def _run_pipeline(settings: Settings, retry_errors: bool, yes: bool) -> None:
     _run_questions(settings)
     typer.echo()
     _run_price(settings, None, yes)
+    _run_questions(settings, quiet=True)  # la investigación completa atributos: se actualiza _PENDIENTES.txt
 
 
 def _ask(question) -> str | None:
@@ -602,12 +604,15 @@ def _ask(question) -> str | None:
         if question.kind == "choice":
             if answer.isdigit() and 1 <= int(answer) <= len(question.options):
                 return question.options[int(answer) - 1]
+            if question.allow_other:
+                return answer  # un valor que no estaba entre las opciones
             try:
                 if parse_notes(f"estado: {answer}").get("condition"):
                     return answer
             except NotesError:
                 pass
-            typer.echo("      Elegí un número de la lista (o Enter para saltear).")
+            typer.echo("      Elegí un número de la lista (o Enter para saltear)." if not question.allow_other
+                       else "      Elegí un número o escribí el valor (Enter para saltear).")
             continue
         if question.kind == "amount" and _parse_amount(answer) is None:
             typer.echo("      Escribí solo el número, ej. 250000.")
@@ -622,6 +627,11 @@ def _ask_all(settings: Settings, pending: list[ProductQuestions], include_option
     batch_condition: str | None = None
     for index, pq in enumerate(pending):
         typer.secho(f"\n#{pq.product_id} {pq.name}  ({pq.folder})", bold=True)
+        if pq.autofilled:
+            typer.echo(f"  Completado automáticamente ({len(pq.autofilled)} dato(s)), revisalo:")
+            for name, value, source in pq.autofilled:
+                typer.echo(f"    {name}: {value}  ({source})")
+            typer.echo("  Si algo está mal, escribí en info.txt 'Nombre del dato: valor correcto' (tu dato manda).")
         answers: dict[str, str] = {}
         for question in pq.questions:
             if question.level == OPTIONAL and not include_optional:
@@ -633,6 +643,9 @@ def _ask_all(settings: Settings, pending: list[ProductQuestions], include_option
             value = _ask(question)
             if value is None:
                 continue
+            if question.key == "catalogo":
+                match_id = re.search(r"\(([A-Z]{3}[\w-]+)\)$", value)
+                value = match_id.group(1) if match_id else "ninguno"
             answers[question.key] = value
             others = [p for p in pending[index + 1:] if any(q.key == "estado" for q in p.questions)]
             if question.key == "estado" and others and batch_condition is None:

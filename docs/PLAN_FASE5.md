@@ -179,3 +179,8 @@ US$ 1,43) y no sirvió para los muebles, porque faltaban sus medidas. Preguntar 
    ML ("Altura: 55 cm"), para completar la publicación en la Fase 5 sin volver a preguntar.
 7. **Confirmación de costo:** antes de investigar se muestra "Investigar N producto(s) ≈ US$ X" y
    se pide confirmación (`--si` para saltearla). Los productos con investigación reutilizable no cuentan.
+8. **Autocompletar antes de preguntar (implementado):** nivel 0 con la API de ML (ficha del
+   catálogo, publicación ganadora, opciones de `top_values`, confirmación del producto de catálogo)
+   y nivel 1 dentro de la misma investigación de precios (atributos con URL verificada y valor
+   validado contra la categoría). Un nivel 2 (búsqueda dedicada solo para la ficha) queda descartado
+   por costo.

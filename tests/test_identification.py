@@ -50,6 +50,16 @@ class FakeCatalog:
             raise self.error
         return self.by_text
 
+    def product(self, product_id):
+        return next((c for c in self.by_text + self.by_gtin if c.get("id") == product_id), {})
+
+    def item(self, item_id):
+        raise MeliAPIError("GET", f"/items/{item_id}", 404, "not_found", "no")
+
+    def top_values(self, domain_id, attribute_id, limit=8):
+        self.calls.append(("top_values", attribute_id))
+        return []
+
     def category(self, category_id):
         return CATEGORY
 

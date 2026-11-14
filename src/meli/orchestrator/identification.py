@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from meli.agents.condition import CONDITION_LABELS, identification_review_reasons
 from meli.agents.schemas import Detected, VisionResult, load_vision_result
 from meli.catalog.client import CatalogClient
-from meli.catalog.matcher import EXACT, NOT_APPLICABLE, MatchResult, match
+from meli.catalog.matcher import EXACT, NOT_APPLICABLE, CandidateEvaluation, MatchResult, match
 from meli.catalog.requirements import build_requirements
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
 from meli.db.session import as_utc
@@ -58,6 +58,11 @@ def catalog_query(result: VisionResult) -> str:
     parts = [result.brand.value, result.license.value, result.model.value, result.series_number.value,
              *(getattr(result, f).value for f in VARIANT_FIELDS)]
     return " ".join(dict.fromkeys(p for p in parts if p))
+
+
+# Atributos propios de cada publicación, que no se copian de otro vendedor
+_SELLER_SPECIFIC = {"ITEM_CONDITION", "SELLER_SKU", "IS_KIT", "IS_FLAMMABLE", "EMPTY_GTIN_REASON"}
+MAX_TOP_VALUES_PER_PRODUCT = 6
 
 
 class ProductIdentifier:
@@ -139,14 +144,25 @@ class ProductIdentifier:
         top = predictions[0] if predictions else None
 
         candidates, by_gtin = [], False
+        by_name = {normalize_key(k): v for k, v in (declared or {}).items()}
+        confirmed = (by_name.get("catalogo") or "").strip()
         if result.unbranded:
             # Artículo sin marca (mueble artesanal, genérico): no existe en el catálogo
             found = MatchResult(NOT_APPLICABLE, None, [], [])
+        elif confirmed and normalize_key(confirmed) != "ninguno":
+            # El vendedor eligió el producto del catálogo entre los candidatos (./meli completar)
+            product = self._safe(self._catalog.product, confirmed) or {"id": confirmed, "name": confirmed}
+            candidates = [product]
+            best = CandidateEvaluation(
+                product_id=confirmed, name=product.get("name", confirmed), domain_id=product.get("domain_id"),
+                listing_strategy=(product.get("settings") or {}).get("listing_strategy"), matched=["confirmado por vos"],
+            )
+            found = MatchResult(EXACT, best, [best], [])
         elif seen["barcode"]:
             candidates = self._catalog.search_by_identifier(seen["barcode"])
             by_gtin = bool(candidates)
         query = catalog_query(result)
-        if not result.unbranded:
+        if not result.unbranded and not (confirmed and normalize_key(confirmed) != "ninguno"):
             if not candidates and (seen["brand"] or seen["model"]):
                 candidates = self._catalog.search_by_text(query, domain_id=top["domain_id"] if top else None)
             found = match(candidates, seen, by_gtin)
@@ -178,21 +194,33 @@ class ProductIdentifier:
         reqs = build_requirements(
             self._catalog.category(top["category_id"]), self._catalog.category_attributes(top["category_id"]), condition
         )
-        attributes = self._merge_attributes(result, condition, candidates, found, self._min_confidence)
-        # Lo que el vendedor respondió en info.txt con el nombre del atributo ("Altura: 55 cm")
-        by_name = {normalize_key(k): v for k, v in (declared or {}).items()}
+        catalog_attrs, winner_attrs = [], []
+        if found.level == EXACT and best:
+            # Ficha completa del producto de catálogo (más rica que el resultado de la búsqueda)
+            from_search = next((c for c in candidates if c.get("id") == best.product_id), {})
+            product = self._safe(self._catalog.product, best.product_id) or from_search
+            catalog_attrs = product.get("attributes") or from_search.get("attributes") or []
+            # La publicación ganadora del catálogo: atributos ya cargados por otro vendedor (API oficial)
+            item_id = (product.get("buy_box_winner") or {}).get("item_id")
+            if item_id:
+                winner_attrs = (self._safe(self._catalog.item, item_id) or {}).get("attributes") or []
+        attributes = self._merge_attributes(result, condition, catalog_attrs, winner_attrs, self._min_confidence)
+        # Lo que el vendedor declaró en info.txt con el nombre del atributo ("Altura: 55 cm") manda
         for entry in reqs.required + reqs.conditional:
             value = by_name.get(normalize_key(entry["name"]))
-            if value and entry["id"] not in attributes:
+            if value:
                 attributes[entry["id"]] = {"name": entry["name"], "value": value, "source": "vendedor"}
+        missing = [r for r in reqs.required if r["id"] not in attributes]
+        conditional = [r for r in reqs.conditional if r["id"] not in attributes]
+        self._add_options(missing, top.get("domain_id"))
         data.update(
             category_id=reqs.category_id,
             category_name=reqs.category_name,
             category_path=reqs.path,
             domain_id=top.get("domain_id"),
             attributes=attributes,
-            missing_required=[r for r in reqs.required if r["id"] not in attributes],
-            conditional_required=[r for r in reqs.conditional if r["id"] not in attributes],
+            missing_required=missing,
+            conditional_required=conditional,
             allowed_conditions=reqs.allowed_conditions,
             max_title_length=reqs.max_title_length,
         )
@@ -216,16 +244,37 @@ class ProductIdentifier:
         return data
 
     @staticmethod
+    def _safe(call, *args):
+        """Las fuentes extra (ficha, publicación ganadora, valores más usados) nunca cortan la identificación."""
+        try:
+            return call(*args)
+        except MeliAPIError as exc:
+            log.info("optional_source_unavailable", extra={"status": exc.status_code, "path": exc.path})
+            return None
+
+    def _add_options(self, missing: list[dict], domain_id: str | None) -> None:
+        """Opciones para preguntar eligiendo en lugar de escribir: valores permitidos o los más usados en ML."""
+        calls = 0
+        for entry in missing:
+            if entry.get("values"):
+                entry["options"] = entry["values"][:8]
+            elif entry.get("value_type") == "boolean":
+                entry["options"] = ["Sí", "No"]
+            elif entry.get("value_type") in ("string", "list") and domain_id and calls < MAX_TOP_VALUES_PER_PRODUCT:
+                calls += 1
+                entry["options"] = self._safe(self._catalog.top_values, domain_id, entry["id"]) or []
+
+    @staticmethod
     def _merge_attributes(
-        result: VisionResult, condition: str | None, candidates: list[dict], found: MatchResult, min_confidence: float
+        result: VisionResult, condition: str | None, catalog_attrs: list[dict], winner_attrs: list[dict],
+        min_confidence: float,
     ) -> dict:
-        """Atributo -> {name, value, source}. Prioridad: catálogo (solo si es exacto) > fotos con confianza suficiente."""
+        """Atributo -> {name, value, source}. Prioridad: catálogo > publicación ganadora > fotos."""
         merged: dict[str, dict] = {}
-        if found.level == EXACT and found.best:
-            product = next(c for c in candidates if c.get("id") == found.best.product_id)
-            for a in product.get("attributes") or []:
-                if a.get("value_name"):
-                    merged[a["id"]] = {"name": a.get("name", a["id"]), "value": a["value_name"], "source": "catálogo"}
+        for attrs, source in ((catalog_attrs, "catálogo"), (winner_attrs, "publicación ganadora")):
+            for a in attrs:
+                if a.get("value_name") and a["id"] not in merged and a["id"] not in _SELLER_SPECIFIC:
+                    merged[a["id"]] = {"name": a.get("name", a["id"]), "value": a["value_name"], "source": source}
         if result.unbranded:
             # Mercado Libre pide "Genérica" cuando el producto no tiene marca (doc "Características del producto")
             merged["BRAND"] = {"name": "Marca", "value": "Genérica", "source": "sin marca"}

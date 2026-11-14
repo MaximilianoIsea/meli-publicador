@@ -11,6 +11,7 @@ from meli.agents.claude import AgentError
 from meli.agents.condition import identification_review_reasons
 from meli.agents.research import ResearchAgent, ResearchOutcome, ResearchReport, normalize_url
 from meli.agents.schemas import load_vision_result
+from meli.catalog.attribute_values import normalize_value
 from meli.catalog.client import CatalogClient
 from meli.db.models import CatalogIdentification, PriceRecommendation, Product, ProductStatus, ResearchSource, VisionAnalysis
 from meli.errors import MeliAPIError
@@ -23,6 +24,10 @@ from meli.pricing.exchange import ExchangeRateError, MepRateProvider
 from meli.pricing.fees import FeeCalculator
 
 log = logging.getLogger(__name__)
+
+
+# Atributos que nunca se toman de la web: códigos e impuestos son del vendedor y su publicación
+_NOT_FROM_WEB = {"GTIN", "EMPTY_GTIN_REASON", "VALUE_ADDED_TAX", "IMPORT_DUTY", "ITEM_CONDITION", "SELLER_SKU"}
 
 
 @dataclass
@@ -113,6 +118,11 @@ class ProductPricer:
                 unbranded=result.unbranded,
                 # Medidas y material ayudan a encontrar parecidos; el costo nunca viaja a la IA
                 seller_notes=notes.get("agent_text") or None,
+                # Nivel 1: la misma búsqueda completa la ficha (sin búsquedas extra). Los artículos sin
+                # marca no: sus medidas son únicas y las da el vendedor
+                missing_attributes=[] if result.unbranded else [
+                    m for m in ident.missing_required if m["id"] not in _NOT_FROM_WEB
+                ],
             )
             identity = identity_key(product, ident, facts)
             ctx = dict(
@@ -188,6 +198,11 @@ class ProductPricer:
 
         with self._sessions.begin() as session:
             product = session.get(Product, product_id)
+            filled = self._apply_attributes(session, product_id, ctx["fingerprint"], research)
+            if filled:
+                steps_extra.append(
+                    "Ficha completada con la búsqueda web: " + ", ".join(f"{n}: {v}" for n, v in filled) + "."
+                )
             rec = PriceRecommendation(
                 product_id=product_id, fingerprint=ctx["fingerprint"], model=research.model,
                 exchange_rate=usd.to_dict() if usd else None, specs=verified_specs,
@@ -267,6 +282,33 @@ class ProductPricer:
             model=data.get("model", ""), reused_from=researched_at.strftime("%d/%m/%Y %H:%M"),
             researched_at=researched_at.isoformat(),
         )
+
+    @staticmethod
+    def _apply_attributes(session: Session, product_id: int, fingerprint: str, research: ResearchOutcome) -> list:
+        """Incorpora a la ficha los atributos que trajo la investigación: URL verificada y valor válido."""
+        ident = session.scalars(
+            select(CatalogIdentification)
+            .where(CatalogIdentification.product_id == product_id, CatalogIdentification.fingerprint == fingerprint)
+            .order_by(CatalogIdentification.id.desc())
+        ).first()
+        if ident is None or not research.report.attributes:
+            return []
+        missing = {m["id"]: m for m in ident.missing_required}
+        attributes = dict(ident.attributes or {})
+        filled = []
+        for finding in research.report.attributes:
+            entry = missing.get(finding.id)
+            if entry is None or finding.id in attributes or normalize_url(finding.url) not in research.search_urls:
+                continue
+            value = normalize_value(entry, finding.value)
+            if value is None:
+                continue
+            attributes[finding.id] = {"name": entry["name"], "value": value, "source": "web", "url": finding.url}
+            filled.append((entry["name"], value))
+        if filled:
+            ident.attributes = attributes  # objetos nuevos: SQLAlchemy detecta el cambio en JSON
+            ident.missing_required = [m for m in ident.missing_required if m["id"] not in attributes]
+        return filled
 
     def _buy_box(self, catalog_product_id: str | None) -> Observation | None:
         """Precio ganador del catálogo de ML (API oficial), solo con coincidencia exacta."""

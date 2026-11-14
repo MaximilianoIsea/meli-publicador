@@ -192,6 +192,24 @@ Después de analizar las fotos e identificar el producto (lo barato), el sistema
 - Las respuestas sobre atributos se guardan con el nombre de Mercado Libre ("Altura: 55 cm"), así
   sirven también para la publicación.
 
+### La ficha se completa sola
+
+Para que tengas que escribir lo menos posible, los atributos de Mercado Libre se completan
+primero con fuentes gratis y después, sin costo extra, dentro de la misma búsqueda de precios:
+
+1. **API de Mercado Libre (gratis):** si el producto coincide con el catálogo, se copian los datos
+   de la ficha completa del catálogo y de la publicación ganadora (nunca el estado, el SKU ni los
+   códigos de otro vendedor). Si hay varios candidatos, `completar` te pregunta cuál es el tuyo y
+   con eso la ficha se llena. Lo que falta se pregunta con opciones: las permitidas por la
+   categoría o los valores más usados en Mercado Libre.
+2. **Búsqueda de precios (sin búsquedas extra):** la IA recibe la lista de atributos que faltan y
+   los completa solo con lo que figura en las páginas que ya encontró. Cada valor se acepta solo si
+   la URL salió de la búsqueda real y el valor encaja con la categoría (opción válida, número con
+   unidad). Queda guardado con origen "web" y su URL, y `_PENDIENTES.txt` se actualiza.
+
+Lo que declares vos en `info.txt` siempre manda. Los artículos sin marca no usan el paso 2: sus
+medidas son únicas y las tenés que dar vos.
+
 ### Gastar menos en la investigación de precios
 
 - La investigación de un producto se **reusa durante 72 horas** (`RESEARCH_CACHE_HOURS`): cambiar

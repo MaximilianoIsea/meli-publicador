@@ -69,7 +69,14 @@ def build_requirements(category: dict, attributes: list[dict], condition: str | 
             continue
         if hidden_tag and tags.get(hidden_tag):
             continue
-        entry = {"id": attribute["id"], "name": attribute.get("name", attribute["id"])}
+        entry = {
+            "id": attribute["id"],
+            "name": attribute.get("name", attribute["id"]),
+            "value_type": attribute.get("value_type"),
+            # Valores permitidos (listas y sí/no) y unidades: sirven para ofrecer opciones y validar
+            "values": [v["name"] for v in attribute.get("values") or [] if v.get("name")][:30],
+            "unit": attribute.get("default_unit"),
+        }
         if tags.get("required") or (tags.get("new_required") and condition == "new"):
             reqs.required.append(entry)
         elif tags.get("conditional_required"):

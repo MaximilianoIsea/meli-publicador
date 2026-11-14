@@ -5,6 +5,9 @@ Endpoints (doc oficial, verificados el 2026-10-14):
 - GET /products/search?site_id=&status=active&product_identifier=|q=  catálogo (requiere token)
 - GET /categories/{id}  y  /categories/{id}/attributes  (públicos)
 - GET /products/{id}  ficha del producto de catálogo, con buy_box_winner (requiere token)
+- GET /items/{id}  publicación (la ganadora del catálogo), para leer sus atributos
+- POST /catalog_domains/{dominio}/attributes/{atributo}/top_values  valores más usados (verificado
+  en vivo el 2026-11-13: funciona con atributos de texto o lista; los numéricos se cortan por tiempo)
 """
 
 from meli.errors import MeliAPIError
@@ -17,6 +20,8 @@ class CatalogClient:
         self._site = site_id
         self._categories: dict[str, dict] = {}
         self._attributes: dict[str, list[dict]] = {}
+        self._products: dict[str, dict] = {}
+        self._top_values: dict[tuple[str, str], list[str]] = {}
 
     def predict_category(self, query: str, limit: int = 3) -> list[dict]:
         return self._meli.get(
@@ -33,7 +38,29 @@ class CatalogClient:
         return self._search(params)
 
     def product(self, product_id: str) -> dict:
-        return self._meli.get(f"/products/{product_id}")
+        if product_id not in self._products:
+            self._products[product_id] = self._meli.get(f"/products/{product_id}")
+        return self._products[product_id]
+
+    def item(self, item_id: str) -> dict:
+        return self._meli.get(f"/items/{item_id}")
+
+    def top_values(self, domain_id: str, attribute_id: str, limit: int = 8) -> list[str]:
+        """Valores más usados de un atributo en el dominio, limpios (sin repetidos ni números sueltos)."""
+        key = (domain_id, attribute_id)
+        if key not in self._top_values:
+            body = self._meli.post(
+                f"/catalog_domains/{domain_id}/attributes/{attribute_id}/top_values", json={}, retry_unsafe=True
+            )
+            seen, values = set(), []
+            for entry in body or []:
+                name = (entry.get("name") or "").strip()
+                if not name or name.isdigit() or name.lower() in seen:
+                    continue
+                seen.add(name.lower())
+                values.append(name)
+            self._top_values[key] = values[:limit]
+        return self._top_values[key]
 
     def category(self, category_id: str) -> dict:
         if category_id not in self._categories:

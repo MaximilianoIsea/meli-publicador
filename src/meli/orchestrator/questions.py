@@ -28,6 +28,7 @@ CONDITION_OPTIONS = ["nuevo", "caja abierta", "usado", "reacondicionado"]
 _SUGGESTED_CONDITION = {"new": "nuevo", "open_box": "caja abierta", "used": "usado", "refurbished": "reacondicionado"}
 _DIMENSION_HINTS = ("HEIGHT", "WIDTH", "DEPTH", "LENGTH", "DIAMETER")
 _COLLECTIBLE_WORDS = ("figura", "funko", "coleccionable", "muñeco", "estatuilla")
+AUTOFILL_SOURCES = ("catálogo", "publicación ganadora", "web")
 _SKIP_ATTRIBUTES = {"BRAND", "MODEL", "ITEM_CONDITION", "GTIN", "EMPTY_GTIN_REASON", "VALUE_ADDED_TAX", "IMPORT_DUTY"}
 
 
@@ -45,6 +46,7 @@ class Question:
     options: list[str] = field(default_factory=list)
     suggestion: str | None = None
     help: str = ""
+    allow_other: bool = False  # se puede escribir un valor que no está entre las opciones
 
 
 @dataclass
@@ -53,6 +55,7 @@ class ProductQuestions:
     folder: str
     name: str
     questions: list[Question]
+    autofilled: list[tuple[str, str, str]] = field(default_factory=list)  # (atributo, valor, origen)
 
     @property
     def blocking(self) -> bool:
@@ -84,6 +87,15 @@ def build_questions(product: Product, result: VisionResult, ident: CatalogIdenti
         )
         questions.append(Question("estado", "Estado", BLOCKS, "choice", CONDITION_OPTIONS, suggested, help_text))
 
+    if ident and ident.match_level in ("probable", "ambiguo") and "catalogo" not in done:
+        options = [f"{c['name']} ({c['product_id']})" for c in (ident.candidates or []) if not c["conflicts"]][:4]
+        if options:
+            questions.append(Question(
+                "catalogo", "¿Cuál de estos productos del catálogo es el tuyo?", IMPROVES, "choice",
+                options + ["ninguno de estos"],
+                help="Si elegís uno, la ficha técnica se completa sola con los datos del catálogo.",
+            ))
+
     collectible = bool(result.license.value or result.series_number.value) or any(
         w in (result.product_type.value or "").lower() for w in _COLLECTIBLE_WORDS
     )
@@ -109,7 +121,9 @@ def build_questions(product: Product, result: VisionResult, ident: CatalogIdenti
         # Sin marca, el precio sale de artículos parecidos: sin medidas la búsqueda no sirve y se pagaría en vano
         level = BLOCKS if (result.unbranded and is_dimension) else PUBLISH
         help_text = "Con unidad, ej. 55 cm." if is_dimension else ""
-        questions.append(Question(attr["name"], attr["name"], level, help=help_text))
+        options = attr.get("options") or []
+        questions.append(Question(attr["name"], attr["name"], level, "choice" if options else "text", options,
+                                  help=help_text, allow_other=bool(options)))
 
     if "costo" not in done:
         questions.append(Question("costo", "Costo (para ver tu margen, nunca se envía a la IA)", OPTIONAL, "amount"))
@@ -166,8 +180,12 @@ class QuestionPlanner:
             .order_by(CatalogIdentification.id.desc())
         ).first()
         result = load_vision_result(analysis.result)
+        autofilled = [
+            (a["name"], str(a["value"]), a["source"]) for a in (ident.attributes if ident else {}).values()
+            if a.get("source") in AUTOFILL_SOURCES
+        ]
         return ProductQuestions(product.id, product.folder_path, _display_name(product, result),
-                                build_questions(product, result, ident))
+                                build_questions(product, result, ident), autofilled)
 
     def _write_file(self, pending: list[ProductQuestions]) -> None:
         path = self._root / PENDING_FILENAME
