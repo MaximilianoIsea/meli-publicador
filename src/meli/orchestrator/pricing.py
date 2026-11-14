@@ -78,11 +78,13 @@ class ProductPricer:
             )
             pending = []
             for p in products:
-                if not any(i.fingerprint == p.fingerprint for i in p.identifications):
+                idents = [i for i in p.identifications if i.fingerprint == p.fingerprint]
+                if not idents:
                     continue
                 current = [r for r in p.price_recommendations if r.fingerprint == p.fingerprint]
                 if (not current or current[-1].pricing_inputs != pricing_inputs(p.seller_notes or {})
-                        or current[-1].notes_hash != p.notes_hash):
+                        or current[-1].notes_hash != p.notes_hash
+                        or as_utc(current[-1].created_at) < as_utc(idents[-1].created_at)):  # identificación más nueva
                     pending.append(p.id)
             return pending
 

@@ -20,6 +20,7 @@ from meli.catalog.client import CatalogClient
 from meli.catalog.matcher import EXACT, NOT_APPLICABLE, MatchResult, match
 from meli.catalog.requirements import build_requirements
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
+from meli.db.session import as_utc
 from meli.errors import MeliAPIError
 from meli.orchestrator.questions import normalize_key
 from meli.orchestrator.related import find_related, related_review_reasons
@@ -75,10 +76,14 @@ class ProductIdentifier:
             )
             pending = []
             for p in products:
-                analyzed = any(a.fingerprint == p.fingerprint for a in p.analyses)
+                analyses = [a for a in p.analyses if a.fingerprint == p.fingerprint]
                 current = [i for i in p.identifications if i.fingerprint == p.fingerprint]
-                # También si cambió info.txt: el estado declarado cambia estados admitidos y atributos
-                if analyzed and (not current or current[-1].notes_hash != p.notes_hash):
+                if not analyses:
+                    continue
+                # También si cambió info.txt (estados admitidos, atributos) o si hubo un análisis más
+                # nuevo de las mismas fotos (por ejemplo, con un prompt mejorado)
+                if (not current or current[-1].notes_hash != p.notes_hash
+                        or as_utc(current[-1].created_at) < as_utc(analyses[-1].created_at)):
                     pending.append(p.id)
             return pending
 

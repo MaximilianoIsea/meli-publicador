@@ -159,3 +159,19 @@ def test_price_asks_cost_confirmation_and_can_be_declined(sessions, root, monkey
     assert "Investigar 1 producto(s) ≈ US$" in result.output
     assert "No se investigó nada" in result.output
     assert not research.called
+
+
+def test_new_analysis_of_same_photos_triggers_identification_and_pricing(sessions, root):  # noqa: F811
+    from test_identification import FakeVision
+
+    pid = ready(sessions, root, vision_result(), notes="estado: usado")
+    pr = pricer(sessions)
+    pr.price(pid)
+    ident = identifier(sessions, FakeCatalog(by_text=[SONY_BLACK]))
+    assert ident.pending_ids() == [] and pr.pending_ids() == []
+
+    ProductAnalyzer(sessions, root, FakeVision(vision_result()), ConditionPolicy(), max_images=10,
+                    min_attribute_confidence=0.7).analyze(pid)  # mismo producto, prompt mejorado
+    assert ident.pending_ids() == [pid]
+    ident.identify(pid)
+    assert pr.pending_ids() == [pid]
