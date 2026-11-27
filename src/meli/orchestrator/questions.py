@@ -116,7 +116,7 @@ def build_questions(product: Product, result: VisionResult, ident: CatalogIdenti
     if collectible and not result.barcode.value:
         questions.append(Question(
             "foto_codigo", "Foto del código de barras de la caja", IMPROVES, "photo",
-            help="Con el código el producto se identifica exacto en el catálogo. Dejá la foto en la carpeta.",
+            help="Con el código el producto se identifica exacto en el catálogo y la búsqueda de precios es mucho más barata. Dejá la foto en la carpeta.",
         ))
 
     if collectible and not result.series_number.value and not (set(SERIES_KEYS) & done):

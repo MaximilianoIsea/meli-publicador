@@ -10,6 +10,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | [docs/AGENTES.md](docs/AGENTES.md) | Cada agente de IA: prompt exacto, qué devuelve y qué reglas deciden sobre su resultado |
 | [docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) | Prompt autosuficiente para recrear el proyecto y sus agentes desde cero |
 | [docs/PLAN_FASE5.md](docs/PLAN_FASE5.md) | Fase 5 (completa): vista previa, aprobación, publicación, panel web y fotos desde Google Drive |
+| [docs/PLAN_UI.md](docs/PLAN_UI.md) | Nota a revisar: la web como forma principal de uso (todas las funciones, estética tipo Mercado Libre) |
 | [docs/ANALISIS_COMPETITIVO_FASE4.md](docs/ANALISIS_COMPETITIVO_FASE4.md) | Comparación con las herramientas de Mercado Libre y diseño de la Fase 4 |
 
 ## Estado
@@ -67,6 +68,11 @@ Se encontraron 3 producto(s) en 7 foto(s):
 - Nada se pisa: si un nombre ya existe, se agrega `_2`. Cada movimiento queda
   registrado en `productos/_historial_organizar.txt`.
 - Si una carpeta ya existente mezcla productos: `./meli organize <carpeta>`.
+
+> **Recomendación: sacá una foto del código de barras** (caja, etiqueta o base). Con el código
+> el producto se identifica exacto en el catálogo de Mercado Libre y el precio de referencia
+> llega gratis por la API oficial. Sin él, hay que reconocer el producto por la imagen y
+> buscar precios en la web, que es lo que más gasta.
 
 **Si preferís ordenarlas vos:** creá **una carpeta por producto** dentro de
 `productos/` y poné ahí las fotos (`.jpg`, `.png`, `.webp` o `.heic` del iPhone):

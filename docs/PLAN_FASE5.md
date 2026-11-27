@@ -1,5 +1,8 @@
 # Fase 5: plan
 
+> Siguiente paso de la interfaz (todas las funciones desde la web, estética tipo Mercado Libre):
+> ver [PLAN_UI.md](PLAN_UI.md), pendiente de revisión.
+
 Contenido previsto de la Fase 5 (vista previa y aprobación) y notas agregadas por el usuario.
 
 ## 1. Vista previa y aprobación (alcance original)
