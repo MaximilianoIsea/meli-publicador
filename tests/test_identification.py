@@ -239,3 +239,22 @@ def test_identify_without_linked_account_explains_what_to_do(tmp_path, monkeypat
     monkeypatch.setattr(cli_products, "get_settings", lambda: settings)
     result = CliRunner().invoke(app, ["identify"])
     assert "./meli setup" in result.output
+
+
+def test_legacy_fingerprint_is_migrated_without_paying_a_new_analysis(sessions, root):
+    """Huella de antes de 2026-11-13 (fotos + info.txt): mismas fotos, no se vuelve a analizar."""
+    pid = analyzed_product(sessions, root, vision_result())
+    identifier(sessions, FakeCatalog(by_text=[SONY_SILVER, SONY_BLACK])).identify(pid)
+    with sessions.begin() as s:
+        p = s.get(Product, pid)
+        for row in [p, *p.analyses, *p.identifications]:
+            row.fingerprint = "legacy"
+    notes = root / "auriculares" / "info.txt"
+    notes.write_text("estado: usado\nColor: Negro")
+    os.utime(notes, (2, 2))
+    FolderScanner(sessions, root, settle_seconds=10, blur_threshold=30).scan()
+    with sessions() as s:
+        p = s.get(Product, pid)
+        assert p.status != ProductStatus.PENDING_ANALYSIS
+        assert p.fingerprint != "legacy"
+        assert all(row.fingerprint == p.fingerprint for row in [*p.analyses, *p.identifications])

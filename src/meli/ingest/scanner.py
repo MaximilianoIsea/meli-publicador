@@ -63,6 +63,21 @@ def restored_status(product: Product) -> str:
     return ProductStatus.NEEDS_REVIEW if product.review_reasons else done
 
 
+def _same_photos(product: Product, reports: list[ImageReport]) -> bool:
+    current = sorted((r.filename, r.sha256) for r in reports)
+    return bool(current) and current == sorted((i.filename, i.sha256) for i in product.images)
+
+
+def _migrate_fingerprint(product: Product, fingerprint: str) -> None:
+    """Pasa a la huella actual (solo fotos) lo hecho con la huella vieja: no se vuelve a pagar el análisis."""
+    old = product.fingerprint
+    for row in [*product.analyses, *product.identifications, *product.price_recommendations]:
+        if row.fingerprint == old:
+            row.fingerprint = fingerprint
+    product.fingerprint = fingerprint
+    log.info("fingerprint_migrated", extra={"product_id": product.id})
+
+
 class FolderScanner:
     def __init__(
         self,
@@ -150,6 +165,8 @@ class FolderScanner:
         fingerprint = _sha("\n".join(sorted(f"{r.filename}:{r.sha256}" for r in reports)))
         new_notes_hash = _sha("error:" + notes_error) if notes_error else notes_key(notes)
 
+        if product is not None and product.fingerprint != fingerprint and _same_photos(product, reports):
+            _migrate_fingerprint(product, fingerprint)  # huella de antes de 2026-11-13 (fotos + info.txt)
         if product is not None and product.fingerprint == fingerprint:
             product.stat_signature = stat_signature  # p. ej. se tocó la fecha de un archivo
             if notes_error:
