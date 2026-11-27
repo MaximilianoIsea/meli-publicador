@@ -191,3 +191,18 @@ def test_declared_brand_is_used_to_search_the_catalog(sessions, root):  # noqa: 
     identifier(sessions, catalog).identify(pid)
     text_queries = [c[1] for c in catalog.calls if c[0] == "text"]
     assert text_queries and "Diamond Select" in text_queries[0]
+
+
+def test_collection_number_is_asked_and_used():
+    from helpers import detected, vision_result
+    from meli.db.models import Product
+    from meli.orchestrator.questions import build_questions, with_declared
+
+    none = detected(None, 0.0, "no se ve")
+    figure = vision_result(product_type=detected("Figura coleccionable"), brand=detected("Eaglemoss"),
+                           license=detected("Marvel"), model=detected("Iron Man"), series_number=none, barcode=none)
+    product = Product(folder_path="x", seller_notes={}, condition="used")
+    assert any(q.key == "Número de la colección" for q in build_questions(product, figure, None))
+    product.seller_notes = {"extra": {"Número de la colección": "9"}}
+    assert not any(q.key == "Número de la colección" for q in build_questions(product, figure, None))
+    assert with_declared(figure, product.seller_notes).series_number.value == "9"

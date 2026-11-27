@@ -25,6 +25,9 @@ from meli.ingest.organizer import PhotoOrganizer
 from meli.ingest.scanner import FolderScanner
 from meli.orchestrator.analysis import ProductAnalyzer
 from meli.orchestrator.identification import ProductIdentifier
+from meli.listing.agent import ListingAgent
+from meli.listing.api import ListingAPI
+from meli.orchestrator.listing import ListingService
 from meli.orchestrator.pricing import ProductPricer
 from meli.pricing.exchange import MepRateProvider
 from meli.pricing.fees import FeeCalculator
@@ -160,6 +163,7 @@ def build_pricer(services: Services, client: anthropic.Anthropic | None = None) 
         model=settings.research_model or settings.vision_model,
         effort=settings.research_effort,
         max_searches=settings.research_max_searches,
+        local_retry=settings.research_local_retry,
     )
     fees = FeeCalculator(
         services.meli,
@@ -179,4 +183,40 @@ def build_pricer(services: Services, client: anthropic.Anthropic | None = None) 
         shipping_cost=settings.pricing_shipping_cost_estimate,
         min_attribute_confidence=settings.min_attribute_confidence,
         research_cache_hours=settings.research_cache_hours,
+        import_factor=settings.pricing_import_factor,
     )
+
+
+def build_listing_service(services: Services, client: anthropic.Anthropic | None = None) -> ListingService:
+    """Requiere la cuenta de ML. La API key de Anthropic solo para redactar textos nuevos."""
+    settings = services.settings
+    agent = None
+    if client is not None or has_anthropic_credentials(settings):
+        agent = ListingAgent(client or _anthropic_client(settings),
+                             model=settings.listing_model or settings.vision_model, effort=settings.listing_effort)
+    return ListingService(
+        services.sessions, ListingAPI(services.meli), agent, settings.products_dir,
+        listing_type=settings.pricing_listing_type, warranty_type=settings.listing_warranty_type,
+        warranty_time=settings.listing_warranty_time, local_pick_up=settings.listing_local_pick_up,
+        sku_prefix=settings.listing_sku_prefix, min_attribute_confidence=settings.min_attribute_confidence,
+        fees=build_fee_calculator(services),
+    )
+
+
+def build_fee_calculator(services: Services) -> FeeCalculator:
+    settings = services.settings
+    return FeeCalculator(services.meli, settings.meli_site_id, listing_type=settings.pricing_listing_type,
+                         logistic_type=settings.pricing_logistic_type, shipping_mode=settings.pricing_shipping_mode)
+
+
+def build_workflow(services: Services, client: anthropic.Anthropic | None = None):
+    """Arreglos con un clic: escáner sin espera (los archivos los escribe la propia app)."""
+    from meli.orchestrator.workflow import Workflow
+
+    settings = services.settings
+    scanner = FolderScanner(services.sessions, settings.products_dir, settle_seconds=0,
+                            blur_threshold=settings.image_blur_threshold)
+    pricer = build_pricer(services, client) if (client is not None or has_anthropic_credentials(settings)) else None
+    return Workflow(services.sessions, settings.products_dir, scanner=scanner,
+                    refresher=build_refresher(settings, services.sessions), identifier=build_identifier(services),
+                    pricer=pricer, listings=build_listing_service(services, client))

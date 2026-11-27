@@ -48,6 +48,9 @@ STATUS_LABELS = {
     ProductStatus.DUPLICATE: ("Duplicado", "magenta"),
     ProductStatus.FOLDER_MISSING: ("Carpeta no encontrada", "red"),
     ProductStatus.MISSING_INFO: ("Falta información", "yellow"),
+    ProductStatus.DRAFT: ("Borrador para revisar", "cyan"),
+    ProductStatus.PUBLISHED: ("Publicado", "green"),
+    ProductStatus.REJECTED: ("Rechazado", "magenta"),
 }
 
 
@@ -241,7 +244,7 @@ def _run_questions(settings: Settings, quiet: bool = False) -> list[ProductQuest
     return pending
 
 
-def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False) -> None:
+def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False, fresh: bool = False) -> None:
     with open_pricer(settings) as pricer:
         if pricer is None:
             return
@@ -249,7 +252,7 @@ def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False) -> 
         if not targets:
             typer.echo("No hay productos para investigar precios.")
             return
-        to_research = [pid for pid in targets if pricer.needs_research(pid)]
+        to_research = targets if fresh else [pid for pid in targets if pricer.needs_research(pid)]
         if to_research:
             estimate = len(to_research) * pricer.estimated_research_cost()
             reused = len(targets) - len(to_research)
@@ -264,7 +267,7 @@ def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False) -> 
         try:
             for product_id in targets:
                 typer.echo(f"  #{product_id} ...", nl=False)
-                report = pricer.price(product_id)
+                report = pricer.price(product_id, fresh=fresh)
                 price = f" · {ars(report.price)}" if report.price else ""
                 typer.echo(f" {report.folder}: {_status(report.status)}{price}")
                 if report.message:
@@ -373,17 +376,31 @@ def register(app: typer.Typer) -> None:
     def price(
         ids: list[int] = typer.Argument(None, help="Números de producto. Sin números: todos los identificados pendientes."),
         si: bool = typer.Option(False, "--si", help="Investiga sin pedir confirmación del costo."),
+        de_nuevo: bool = typer.Option(False, "--investigar-de-nuevo", help="No reusa la investigación vigente (se paga de nuevo)."),
     ) -> None:
         """Investiga precios en la web y en Mercado Libre y recomienda un precio con su explicación."""
-        _run_price(_settings(), ids, si)
+        if de_nuevo and not ids:
+            typer.secho("Con --investigar-de-nuevo indicá los números de producto (para no pagar todo de nuevo).", fg="yellow")
+            raise typer.Exit(1)
+        _run_price(_settings(), ids, si, de_nuevo)
 
     @app.command()
     def process(
         reintentar: bool = typer.Option(False, "--reintentar", help="Incluye los que terminaron con error."),
         si: bool = typer.Option(False, "--si", help="Sin confirmaciones: ordena las fotos e investiga precios directamente."),
+        drive: bool = typer.Option(False, "--drive", help="Antes baja las fotos nuevas de la carpeta de Google Drive."),
     ) -> None:
         """Ordena las fotos sueltas, escanea, analiza, identifica, pregunta lo que falta e investiga precios."""
         settings = _settings()
+        if drive:
+            from meli.cli_drive import run_sync
+            from meli.drive.auth import DriveAuthError
+
+            try:
+                if run_sync(settings) is None:
+                    typer.secho("Drive no está configurado: ./meli drive connect", fg="yellow")
+            except DriveAuthError as exc:
+                typer.secho(f"{exc} (se sigue con lo que ya está en productos/)", fg="yellow")
         _run_organize(settings, None, si)
         _run_pipeline(settings, reintentar, si)
 

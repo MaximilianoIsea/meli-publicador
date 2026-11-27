@@ -18,8 +18,9 @@ consultada el 2026-10-08, más pruebas directas contra `api.mercadolibre.com`.
 | Catálogo de productos (ficha oficial de ML) | ✅ | `GET /products/search?site_id=MLA&q=` o `&product_identifier=EAN`, `GET /products/{id}` | Sirve para validar modelo exacto y completar atributos. Requiere token |
 | Subir fotos propias | ✅ | `POST /pictures/items/upload` (multipart) | **No hace falta hostear las imágenes.** Hasta 10 MB, mínimo 500 px, ideal 1200×1200, máximo 1920 |
 | Crear publicación | ✅ | `POST /items` | La descripción va aparte: `POST /items/{id}/description` |
-| Validar antes de publicar | ✅ (a confirmar con token) | `POST /items/validate` | Responde 403 sin token (existe). Se verifica en la Fase 5 |
-| Comisiones estimadas | ✅ (a confirmar con token) | `GET /sites/MLA/listing_prices?price=&category_id=` | Responde 403 sin token. Se verifica en la Fase 5 |
+| Validar antes de publicar | ✅ verificado con la cuenta real (27/11/2026) | `POST /items/validate` | Sin cuerpo si es válida; 400 con `cause` (error / warning) si no. Sin fotos: `requiresPictures` |
+| Comisiones estimadas | ✅ verificado con la cuenta real (03/11/2026) | `GET /sites/MLA/listing_prices?price=&category_id=` | Exige `billable_weight` para el cargo fijo exacto |
+| Publicar y cargar la descripción | ✅ implementado (Fase 5) | `POST /pictures/items/upload`, `POST /items`, `POST /items/{id}/description` | User Products: `family_name` sin `title`; SKU para no duplicar (`/users/{id}/items/search?seller_sku=`) |
 | Precio sugerido / competidores de mis ítems | ✅ | `GET /suggestions/items/{id}/details` | Incluye precio de referencia, mínimo, costos (`selling_fees`, `shipping_fees`) y ítems similares. **Solo para ítems propios ya publicados** |
 | Precio para ganar en catálogo | ✅ | `GET /items/{id}/price_to_win?version=v2` | Solo ítems de catálogo propios |
 | Visitas, preguntas, estado, stock | ✅ | `/items/{id}`, `/questions/search`, `/users/{id}/items/search`, notificaciones | |

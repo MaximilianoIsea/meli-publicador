@@ -10,7 +10,31 @@ Contenido previsto de la Fase 5 (vista previa y aprobación) y notas agregadas p
   controles, y las opciones [Aprobar y publicar] [Editar] [Rechazar].
 - `AUTO_PUBLISH=false` por defecto.
 
+**Estado (2026-11-27): implementado en la terminal** (`preparar`, `revisar`, `publicar`,
+`publicaciones`). Lo verificado con la cuenta real (solo `validate`, sin publicar):
+- la categoría Figuras de Acción (MLA3422) no admite "Caja abierta";
+- pide el GTIN. `EMPTY_GTIN_REASON` (solo por `value_id`) alcanza para un usado, pero no
+  para un producto nuevo de marca: ahí el código de barras es obligatorio;
+- sin fotos responde `requiresPictures`, que en la vista previa se ignora;
+- el envío obligatorio de la cuenta es ME2.
+
+**Estado (2026-11-27, cierre de la fase): completa.**
+- Vista previa en la web (también desde el celular), con aprobación por lote, edición con
+  comisión en vivo y elección del producto de catálogo con fotos.
+- Google Drive de solo lectura.
+- Puntos de mejora de la sección 3 (abajo, con lo que se implementó en cada uno).
+
 ## 2. Nota: fotos desde Google Drive (pedido del 2026-10-16)
+
+**Implementado (2026-11-27), de solo lectura:** `drive connect`, `drive sync`, `drive status`,
+`drive disconnect` y `process --drive`, con OAuth de escritorio (loopback + PKCE) y token cifrado.
+Verificado en la documentación de Google:
+- `drive.readonly` es un permiso restringido;
+- con la app en Testing y un usuario externo (cuenta personal), el refresh token vence a los 7 días;
+- con Workspace y la app interna, no.
+
+El orden automático dentro de Drive (punto 5, con permiso de escritura) no se implementó: el orden
+se hace en la copia local y un manifiesto evita volver a bajar lo que se movió.
 
 Además de la carpeta local `productos/`, poder conectar una **cuenta de Google Drive** e indicar
 **una carpeta** de Drive como origen de las fotos. Así se sacan fotos con el celular, se suben a
@@ -58,6 +82,26 @@ Drive y el sistema las procesa igual que si estuvieran en la computadora.
      verificar tienen límites en el consentimiento de OAuth.
 
 ## 3. Puntos de mejora frente a Mercado Libre y a lo que ya tenemos (2026-10-16)
+
+**Implementado (2026-11-27):**
+1. **Publicación de punta a punta:** sí.
+2. **Respaldo de cada dato:** el origen de cada atributo (catálogo, publicación ganadora, web con
+   URL, vendedor, fotos) se ve en la vista previa. El estado y los defectos los escribe el código.
+3. **Controles antes de publicar:** reglas del nombre, mínimo de precio, catálogo obligatorio,
+   máximo de descripción y `POST /items/validate` dos veces. Los endpoints sueltos (condicionales
+   y validador de GTIN) no hacen falta: `validate` ya devuelve esos errores.
+4. **Calidad estimada:** sí (`listing/quality.py`). La calibración con `/item/{id}/performance` es
+   de la Fase 6.
+5. **Arreglos con un clic:** estado, código de barras y producto del catálogo (`workflow.py`).
+6. **Fotos honestas:** la portada es la mejor foto propia; no hay fotos generadas. El recorte y
+   el fondo blanco quedan opcionales para más adelante.
+7. **Clásica o Premium con números:** sí.
+8. **Aprobación por lote:** sí.
+9. **Edición con recálculo y auditoría:** sí (`listing_events`).
+10. **Sin duplicados:** SKU determinístico más un aviso si ya publicaste el mismo producto de
+    catálogo. "Sumar stock" a una publicación existente es de la Fase 6.
+11. **User Products automático:** sí.
+12. **Desde el celular:** sí (`./meli serve`).
 
 Qué ofrece hoy Mercado Libre para armar una publicación: botones con IA campo por campo
 ("Sugerir título", "Sugerir características", "Sugerir descripción"), datos del catálogo si se

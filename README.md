@@ -9,7 +9,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | [docs/VIABILIDAD_Y_ARQUITECTURA.md](docs/VIABILIDAD_Y_ARQUITECTURA.md) | Qué permite la API de Mercado Libre, arquitectura y estructura de carpetas |
 | [docs/AGENTES.md](docs/AGENTES.md) | Cada agente de IA: prompt exacto, qué devuelve y qué reglas deciden sobre su resultado |
 | [docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) | Prompt autosuficiente para recrear el proyecto y sus agentes desde cero |
-| [docs/PLAN_FASE5.md](docs/PLAN_FASE5.md) | Plan de la Fase 5: vista previa, aprobación y fotos desde Google Drive |
+| [docs/PLAN_FASE5.md](docs/PLAN_FASE5.md) | Fase 5 (completa): vista previa, aprobación, publicación, panel web y fotos desde Google Drive |
 | [docs/ANALISIS_COMPETITIVO_FASE4.md](docs/ANALISIS_COMPETITIVO_FASE4.md) | Comparación con las herramientas de Mercado Libre y diseño de la Fase 4 |
 
 ## Estado
@@ -20,8 +20,8 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 2. Carpetas, orden de fotos sueltas, identificación por visión y estado del artículo | ✅ |
 | 3. Confirmación del producto contra el catálogo y la categoría de Mercado Libre | ✅ |
 | 4. Investigación de precios, precio recomendado y reconocimiento de productos existentes | ✅ |
-| 5. Preview de publicación y fotos desde Google Drive ([plan](docs/PLAN_FASE5.md)) | pendiente |
-| 6. Publicación por API | pendiente |
+| 5. Vista previa y aprobación (terminal y web), fotos desde Google Drive ([plan](docs/PLAN_FASE5.md)) | ✅ |
+| 6. Publicación por API | ✅ |
 | 7. Detección automática de carpetas nuevas | pendiente |
 | 8-9. Monitoreo y actualización | pendiente |
 | 10. Dashboard | pendiente |
@@ -218,6 +218,81 @@ medidas son únicas y las tenés que dar vos.
 - `RESEARCH_MODEL=claude-sonnet-5-5` reduce el costo por token a la mitad (medí la calidad antes).
 - `./meli costs` muestra cuánto se gastó.
 
+### Precios más precisos
+
+- **Mercado Libre de todos los países** está bloqueado en la búsqueda web: antes las búsquedas se
+  iban a ML de Chile, Colombia o México. El precio dentro de ML llega por la API oficial.
+- **Argentina primero:** 1 o 2 búsquedas en tiendas argentinas; el exterior solo como respaldo.
+  Si el informe no trae ningún precio de Argentina, una vuelta corta (hasta 3 búsquedas) busca
+  solo tiendas locales (`RESEARCH_LOCAL_RETRY`).
+- **Precisión del precio** (alta / media / baja) en `show` y en la vista previa. Con precisión
+  baja (solo precios del exterior) hay un aviso y `AUTO_PUBLISH` nunca publica solo.
+- **`PRICING_IMPORT_FACTOR`:** ajuste opcional para referencias solo del exterior (impuestos y
+  envío de importación). Por defecto 1; calibralo con ventas reales.
+- **Número de la colección:** para coleccionables que no lo muestran se pregunta (es lo que
+  identifica una Eaglemoss o un Funko) y se usa en el catálogo y en la búsqueda.
+
+### Publicar (Fase 5)
+
+Cuando un producto tiene precio, se arma la publicación y vos decidís:
+
+1. `./meli preparar` redacta el nombre y la descripción (IA, unos centavos por producto) y
+   valida todo con Mercado Libre **sin publicar**. Si los datos no cambiaron, reusa los textos.
+2. `./meli revisar` muestra la vista previa: nombre y alternativas, categoría, estado, garantía,
+   envío, precio con la comisión y lo que recibís, fotos, atributos con su origen, descripción y
+   controles (✗ bloquea, ! aviso). Elegís **aprobar y publicar**, **editar** (nombre, precio,
+   cantidad, descripción o tipo de publicación, sin IA) o **rechazar**.
+3. Para publicar hay que escribir `publicar`. Nada se publica solo (`AUTO_PUBLISH=false`).
+
+Cómo se cuida la publicación:
+
+- **Estado y defectos:** los escribe el código al final de la descripción, tal como los informó
+  la revisión. La IA no puede omitirlos.
+- **Fotos:** se suben sin metadatos (la ubicación GPS del celular no se publica) y a 1920 px
+  como máximo.
+- **Sin duplicados:** cada publicación lleva un SKU propio del producto. Antes de crearla se
+  busca en tu cuenta. Si un intento se cortó, `./meli publicar <n>` verifica qué pasó y nunca
+  vuelve a crearla a ciegas.
+- **Mercado Libre valida dos veces:** al preparar y justo antes de publicar, con las fotos ya
+  subidas.
+- **Lo que exige la categoría:** si pide el código de barras, escribilo en `info.txt`
+  (`código de barras: 7791234567890`). Si es usado y no tiene, alcanza con el motivo
+  (`código de barras: El producto no tiene código registrado`); para un nuevo de marca, no. Si la categoría no admite el estado (por ejemplo, "caja
+  abierta" en figuras), elegí `nuevo` o `usado` en `info.txt`. Si la caja está abierta pero el
+  producto no se usó, la descripción lo aclara.
+- **Garantía:** `LISTING_WARRANTY_TYPE` (por defecto "Sin garantía") y `LISTING_WARRANTY_TIME`.
+- **Arreglos con un clic:** desde la vista previa podés elegir el estado que admite la categoría,
+  cargar el código de barras o elegir el producto del catálogo. Se guarda en `info.txt` y se
+  recalcula sin IA (reusa la investigación y los textos). Si hiciera falta investigar de nuevo, se
+  muestra el costo y se pide confirmación.
+- **Calidad estimada** antes de publicar (Básica / Estándar / Profesional) con lo que falta, y
+  **Clásica contra Premium** con la comisión y lo que recibís en cada una.
+- **Aprobación por lote:** `./meli revisar --lote` (o los casilleros en la web) publica juntas las
+  que no tienen pendientes ni avisos, escribiendo `publicar N`.
+- **Auditoría:** cada preparación, edición, aprobación, rechazo y publicación queda registrada
+  (tabla `listing_events`, con origen terminal, web o automático).
+
+### Panel web (también desde el celular)
+
+`./meli serve` imprime un link secreto al panel: borradores con aprobación por lote, vista previa
+con fotos, edición con la comisión recalculada al escribir el precio, arreglos con un clic y la
+elección del producto del catálogo viendo las fotos de cada candidato. El link deja una cookie
+segura; cada formulario tiene protección anti-CSRF y publicar también pide escribir `publicar`.
+Para usarlo desde el celular, exponé el puerto con un túnel HTTPS (por ejemplo, el mismo que usás
+para el callback de Mercado Libre).
+
+### Fotos desde Google Drive
+
+1. `./meli drive connect`: te guía para crear el cliente OAuth de Google (tipo "App de
+   escritorio"), abre el navegador para autorizar **solo lectura** y guarda la carpeta.
+2. `./meli process --drive` (o `./meli drive sync`): baja a `productos/` solo lo nuevo o
+   modificado, con la misma estructura (subcarpeta = producto, fotos sueltas, `info.txt`).
+
+Nunca se modifica ni se borra nada en Drive. Lo que el orden automático movió localmente no se
+vuelve a bajar. Con una **cuenta personal** y la app de Google en modo Testing, Google hace vencer
+el permiso a los 7 días: el sistema avisa y se reconecta con `./meli drive connect`. Con **Google
+Workspace** y la app interna no pasa.
+
 ### Qué se revisa en cada foto
 
 | Aviso | Qué significa |
@@ -255,13 +330,21 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli costs` | Costo estimado de la IA (análisis de fotos e investigación de precios) |
 | `meli products` | Lista los productos y su estado |
 | `meli show <número>` | Detalle: fotos, datos detectados con confianza y estado del artículo |
+| `meli preparar [números]` | Arma y valida la publicación con Mercado Libre, sin publicar |
+| `meli revisar [números]` | Vista previa: aprobar y publicar, editar o rechazar |
+| `meli publicar <n>` | Retoma una publicación que se cortó (verifica por SKU) o reintenta la descripción |
+| `meli publicaciones` | Lista borradores, publicadas y rechazadas |
+| `meli revisar --lote` | Aprueba juntas las publicaciones sin pendientes ni avisos |
+| `meli serve` | Panel web (vista previa y aprobación, también desde el celular) y login desde el navegador. Imprime un link secreto: sin él no se entra, y el callback nunca reemplaza una cuenta ya vinculada |
+| `meli drive connect` / `sync` / `status` / `disconnect` | Fotos desde una carpeta de Google Drive (solo lectura) |
+| `meli process --drive` | Baja lo nuevo de Drive y procesa todo |
 | `meli auth login` | Vincula la cuenta (flujo manual: pegás la URL de redirección) |
 | `meli auth status` | Muestra el usuario vinculado y el vencimiento del token |
 | `meli auth refresh` | Fuerza la renovación del token |
 | `meli auth logout` | Borra los tokens locales |
 | `meli whoami` | `GET /users/me` |
 | `meli create-test-user` | Crea un usuario de test (ML no tiene sandbox) |
-| `meli serve` | App web para vincular la cuenta desde el navegador. Imprime un link secreto: sin él no se puede iniciar el login, y el callback nunca reemplaza una cuenta ya vinculada |
+| `meli price <números> --investigar-de-nuevo` | Investiga de nuevo aunque haya una investigación vigente (se paga; pide confirmación) |
 
 Si `MELI_REDIRECT_URI` apunta a `meli serve` (por ejemplo, detrás de un túnel
 HTTPS), el login también funciona desde el navegador en `/auth/login`.

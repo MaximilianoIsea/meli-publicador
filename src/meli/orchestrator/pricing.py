@@ -19,6 +19,7 @@ from meli.catalog.matcher import norm
 from meli.db.models import utcnow
 from meli.db.session import as_utc
 from meli.ingest.notes import pricing_inputs
+from meli.orchestrator.questions import with_declared
 from meli.pricing.engine import STRATEGY_LABELS, Observation, PricingInput, ars, calculate
 from meli.pricing.exchange import ExchangeRateError, MepRateProvider
 from meli.pricing.fees import FeeCalculator
@@ -59,7 +60,9 @@ class ProductPricer:
         shipping_cost: float,
         min_attribute_confidence: float,
         research_cache_hours: int = 72,
+        import_factor: float = 1.0,
     ):
+        self._import_factor = import_factor
         self._sessions = sessions
         self._agent = agent
         self._catalog = catalog
@@ -93,7 +96,8 @@ class ProductPricer:
                     pending.append(p.id)
             return pending
 
-    def price(self, product_id: int) -> PricingReport:
+    def price(self, product_id: int, fresh: bool = False) -> PricingReport:
+        """fresh=True: no reusa la investigación vigente (por ejemplo, después de mejorar la búsqueda)."""
         with self._sessions() as session:
             product = session.get(Product, product_id)
             analysis = _current(session, VisionAnalysis, product)
@@ -102,7 +106,7 @@ class ProductPricer:
                 return PricingReport(product_id, product.folder_path, product.status, message="Primero hay que analizar e identificar el producto.")
             if product.condition is None:
                 return PricingReport(product_id, product.folder_path, product.status, message="Falta confirmar el estado del artículo (info.txt).")
-            result = load_vision_result(analysis.result)
+            result = with_declared(load_vision_result(analysis.result), product.seller_notes or {})
             base_reasons = (
                 identification_review_reasons(result, self._min_confidence)
                 + list(analysis.condition_decision.get("review_reasons", []))
@@ -132,7 +136,7 @@ class ProductPricer:
                 cost=notes.get("cost"), weight=notes.get("weight_g"), generic=result.unbranded,
             )
 
-        research = self._reusable_research(identity)
+        research = None if fresh else self._reusable_research(identity)
         if research is None:
             try:
                 research = self._agent.research(facts)
@@ -166,6 +170,7 @@ class ProductPricer:
         calc = calculate(PricingInput(
             condition=ctx["condition"], cosmetic_grade=ctx["grade"], defect_severities=ctx["defects"],
             observations=observations, usd_rate=usd, min_sources=self._min_sources, generic=ctx["generic"],
+            import_factor=self._import_factor,
         ))
         reasons += calc.review_reasons
 
@@ -208,6 +213,7 @@ class ProductPricer:
                 exchange_rate=usd.to_dict() if usd else None, specs=verified_specs,
                 steps=calc.steps + steps_extra, strategies=strategies, strategy=self._strategy,
                 recommended_price=chosen["price"] if chosen else None, review_reasons=reasons,
+                confidence=calc.confidence,
                 pricing_inputs=pricing_inputs(notes), notes_hash=ctx["notes_hash"],
                 summary=research.report.summary, input_tokens=research.input_tokens, output_tokens=research.output_tokens,
                 cache_read_tokens=research.cache_read_tokens, cache_write_tokens=research.cache_write_tokens,

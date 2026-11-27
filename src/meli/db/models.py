@@ -60,6 +60,9 @@ class ProductStatus:
     DUPLICATE = "duplicado"
     FOLDER_MISSING = "carpeta_no_encontrada"
     MISSING_INFO = "falta_info"  # hay preguntas que bloquean la investigación de precios
+    DRAFT = "borrador"  # publicación armada, esperando aprobación
+    PUBLISHED = "publicado"
+    REJECTED = "rechazado"
 
 
 class Product(Base):
@@ -105,6 +108,9 @@ class Product(Base):
     )
     price_recommendations: Mapped[list["PriceRecommendation"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="PriceRecommendation.id"
+    )
+    listings: Mapped[list["Listing"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="Listing.id"
     )
 
 
@@ -204,6 +210,7 @@ class PriceRecommendation(Base):
     strategies: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # nombre -> {price, fee, net}
     strategy: Mapped[str] = mapped_column(String(32))
     recommended_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    confidence: Mapped[str | None] = mapped_column(String(16), nullable=True)  # alta / media / baja
     review_reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Costo y peso de info.txt usados en el cálculo: si cambian, se recalcula el precio
     pricing_inputs: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
@@ -247,3 +254,109 @@ class ResearchSource(Base):
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     recommendation: Mapped[PriceRecommendation] = relationship(back_populates="sources")
+
+
+class ListingStatus:
+    DRAFT = "borrador"
+    PUBLISHING = "publicando"  # se envió a Mercado Libre: si se corta, se verifica por SKU antes de reintentar
+    PUBLISHED = "publicado"
+    REJECTED = "rechazado"
+
+
+class Listing(Base):
+    """Fase 5: la publicación armada, su aprobación y el resultado en Mercado Libre (tabla listings)."""
+
+    __tablename__ = "listings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    notes_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recommendation_id: Mapped[int | None] = mapped_column(ForeignKey("price_recommendations.id"), nullable=True)
+    identification_id: Mapped[int | None] = mapped_column(ForeignKey("catalog_identifications.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default=ListingStatus.DRAFT, index=True)
+    # Textos: el nombre (family_name en User Products, title en el modelo anterior) y la descripción
+    name: Mapped[str] = mapped_column(String(255))
+    name_options: Mapped[list[str]] = mapped_column(JSON, default=list)
+    description: Mapped[str] = mapped_column(Text, default="")
+    # Parte redactada por la IA; el estado y los defectos se agregan por código en cada preparación
+    ai_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)  # auditoría
+    texts_key: Mapped[str | None] = mapped_column(String(64), nullable=True)  # datos usados: si no cambian, se reusan
+    edited: Mapped[list[str]] = mapped_column(JSON, default=list)  # campos que cambió el vendedor
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    listing_type_id: Mapped[str] = mapped_column(String(32))
+    sku: Mapped[str] = mapped_column(String(64), index=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    blocking: Mapped[list[str]] = mapped_column(JSON, default=list)
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    validation: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # causas de /items/validate
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    quality: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)  # estimación antes de publicar
+    fees: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)  # tipo de publicación -> comisión y neto
+    picture_ids: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)  # sha256 de la foto -> id en ML
+    item_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    user_product_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    permalink: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    item_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    description_uploaded: Mapped[bool] = mapped_column(default=False)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    product: Mapped[Product] = relationship(back_populates="listings")
+    price_history: Mapped[list["PriceHistory"]] = relationship(
+        back_populates="listing", cascade="all, delete-orphan", order_by="PriceHistory.id"
+    )
+    events: Mapped[list["ListingEvent"]] = relationship(
+        back_populates="listing", cascade="all, delete-orphan", order_by="ListingEvent.id"
+    )
+
+
+class ListingEvent(Base):
+    """Auditoría: qué se preparó, editó, aprobó, rechazó o publicó, cuándo y desde dónde."""
+
+    __tablename__ = "listing_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    listing_id: Mapped[int] = mapped_column(ForeignKey("listings.id"), index=True)
+    action: Mapped[str] = mapped_column(String(32))  # preparado / editado / aprobado / rechazado / publicado / error
+    origin: Mapped[str] = mapped_column(String(16), default="terminal")  # terminal / web / automatico
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    listing: Mapped[Listing] = relationship(back_populates="events")
+
+
+class PriceHistory(Base):
+    """Cada precio con el que estuvo publicado un ítem (tabla price_history del pedido)."""
+
+    __tablename__ = "price_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    listing_id: Mapped[int] = mapped_column(ForeignKey("listings.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    item_id: Mapped[str] = mapped_column(String(32))
+    price: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(8), default="ARS")
+    reason: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    listing: Mapped[Listing] = relationship(back_populates="price_history")
+
+
+class DriveToken(Base):
+    """Refresh token de Google Drive, cifrado como los de Mercado Libre (una sola fila)."""
+
+    __tablename__ = "drive_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    refresh_token_enc: Mapped[bytes] = mapped_column(LargeBinary)
+    scope: Mapped[str] = mapped_column(String(512))
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

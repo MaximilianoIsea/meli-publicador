@@ -135,3 +135,26 @@ def test_unsupported_currency_is_discarded():
 def test_every_unused_source_has_a_reason():
     result = run([obs(699_999), obs(649_000), obs(300_000, condition="used")], condition="new")
     assert all(o.used or o.discard_reason for o in result.observations)
+
+
+def _obs(price, currency="ARS", local=None, condition="new"):
+    from meli.pricing.engine import Observation
+    return Observation(source="x", url="u", product_title="t", price=price, currency=currency, condition=condition,
+                       exact_match=True, verified=True, local=local)
+
+
+def test_confidence_and_import_factor():
+    from meli.pricing.engine import PricingInput, calculate
+    from meli.pricing.exchange import ExchangeRate
+
+    rate = ExchangeRate(currency="USD", rate=1000.0, source="MEP", quoted_at="hoy")
+    local = calculate(PricingInput("new", None, [], [_obs(100000), _obs(110000)], rate))
+    assert local.confidence == "alta"
+    one = calculate(PricingInput("new", None, [], [_obs(100000), _obs(20, "USD", local=False)], rate))
+    assert one.confidence == "media"
+    foreign = calculate(PricingInput("new", None, [], [_obs(20, "USD", local=False), _obs(22, "USD", local=False)], rate))
+    assert foreign.confidence == "baja" and foreign.reference_new == 21000
+    adjusted = calculate(PricingInput("new", None, [], [_obs(20, "USD", local=False), _obs(22, "USD", local=False)], rate,
+                                      import_factor=1.5))
+    assert adjusted.reference_new == 31500
+    assert any("PRICING_IMPORT_FACTOR" in s for s in adjusted.steps)

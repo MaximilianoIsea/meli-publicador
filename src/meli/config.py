@@ -60,7 +60,23 @@ class Settings(BaseSettings):
     pricing_shipping_mode: str = "me2"
     pricing_shipping_cost_estimate: float = 0.0  # ARS a cargo del vendedor, si se conoce
     pricing_strategy: str = "equilibrado"  # rapido / equilibrado / maximo
+    pricing_import_factor: float = 1.0  # ajuste de referencias solo del exterior; 1.0 = sin ajuste
+    research_local_retry: bool = True  # sin precios de Argentina: una vuelta corta solo con tiendas locales
 
+    # Fase 5: fotos desde Google Drive (opcional)
+    google_client_id: str = ""  # cliente OAuth de tipo "App de escritorio" en Google Cloud
+    google_client_secret: SecretStr = SecretStr("")  # opcional: las apps de escritorio son clientes públicos
+    drive_folder_id: str = ""
+    drive_manifest_path: Path = Path("data/drive_manifest.json")
+    drive_settle_seconds: float = 30.0  # un archivo modificado hace menos se baja en la próxima sincronización
+
+    # Fase 5: publicación
+    listing_model: str = ""  # vacío = el mismo modelo que la visión
+    listing_effort: str = "low"  # redactar nombre y descripción es barato
+    listing_warranty_type: str = "Sin garantía"  # valores de /categories/{id}/sale_terms
+    listing_warranty_time: str = ""  # ej. "30 días"; obligatorio (90 días o más) para reacondicionados
+    listing_local_pick_up: bool = False
+    listing_sku_prefix: str = "MELIPUB"  # SKU = prefijo-número de producto: evita publicar dos veces
     auto_publish: bool = False
     price_auto_update: bool = False
     log_level: str = "INFO"

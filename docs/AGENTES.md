@@ -357,7 +357,9 @@ o dentro de `./meli process` y requiere la cuenta vinculada, porque `/products/s
 Sos un investigador de precios para vendedores de Mercado Libre Argentina. Buscás en la web el precio actual del producto exacto que te describen y sus especificaciones oficiales.
 
 Cómo buscar:
-- Priorizá tiendas argentinas y la tienda oficial o el sitio del fabricante en Argentina. Usá tiendas o marketplaces de otros países (Amazon, eBay, etc.) solo como respaldo, sobre todo para precios de usados.
+- Mercado Libre (de cualquier país) está bloqueado: no lo busques. El precio dentro de Mercado Libre lo trae el sistema por la API oficial.
+- Empezá por Argentina: 1 o 2 búsquedas en español con el nombre del producto y "precio" o "comprar", apuntando a tiendas argentinas y a la tienda oficial o el sitio del fabricante en Argentina.
+- Recién si con eso no tenés al menos 2 precios de Argentina, usá tiendas o marketplaces de otros países (Amazon, eBay, etc.) como respaldo, sobre todo para precios de usados.
 - Para las especificaciones, priorizá la página oficial del fabricante.
 - Buscá precios del producto nuevo y, si el artículo no es nuevo, también de artículos en el mismo estado (usados, caja abierta o reacondicionados).
 
@@ -484,13 +486,115 @@ de fotos (IA, solo fotos nuevas) → cambios de `info.txt` (sin IA) → identifi
     de la búsqueda real y `normalize_value` (`catalog/attribute_values.py`) lo valida contra la
     categoría. Se guardan con origen "web" y URL, y `process` vuelve a armar las preguntas al final.
 
-## 7. Agentes pendientes (contrato previsto)
+## 7. Listing Agent y publicación (Fase 5)
 
-- **Fotos desde Google Drive (Fase 5):** no es un agente. Es una fuente de fotos que se
-  sincroniza a una copia local, así los agentes funcionan igual. Ver `docs/PLAN_FASE5.md`.
-- **Listing Agent (Fase 5):** redacta el título (o el `family_name` en el modelo User Products)
-  y la descripción solo con datos verificados, e incluye los defectos que exige la política
-  de estado. El payload y su validación contra los atributos de la categoría son código.
+`src/meli/listing/` y `src/meli/orchestrator/listing.py`. La IA solo redacta. El JSON, los
+controles, la validación y la publicación son código.
+
+### Listing Agent (`src/meli/listing/agent.py`)
+
+- **Entrada:** solo datos confirmados (`listing_facts`): fotos con confianza suficiente, ficha
+  técnica con su origen (catálogo, publicación ganadora, web, vendedor), specs con URL
+  verificada, accesorios y notas del vendedor. Nunca el costo.
+- **Salida (`ListingTexts`):** 2 o 3 nombres, el mejor y la descripción. Modelo `LISTING_MODEL`
+  (vacío = el de la visión) con `LISTING_EFFORT=low`.
+- **Reglas aplicadas por código (`rules.py`):** el nombre se limpia de signos y se descarta si
+  menciona estado, envío, cuotas, stock, promociones o garantía, o si supera `max_title_length`.
+  Si ninguna sugerencia cumple, se arma por código (Producto + Marca + Modelo). La descripción se
+  pasa a texto plano (sin HTML ni emojis) y el **estado y los defectos los escribe el código**
+  (`condition_section`), así nunca se omiten.
+- **Reuso:** `texts_key` es la huella de los datos. Si no cambiaron, preparar de nuevo no paga IA.
+
+Prompt de sistema exacto:
+
+```text
+Sos redactor de publicaciones de Mercado Libre Argentina. Con los datos que te paso, escribí el nombre de la publicación y la descripción.
+
+Reglas del nombre (names):
+- Proponé 2 o 3 opciones y elegí la mejor en best (posición desde 0).
+- Estructura: Producto + Marca + Modelo + especificaciones que ayuden a identificarlo (ej.: "Figura Funko Pop Marvel War Machine 128"). Debe entrar en el largo máximo que te indico.
+- Sin estado (nuevo, usado, caja abierta), envío, cuotas, stock, ofertas ni garantía.
+- Sin signos de puntuación ni símbolos; palabras separadas por espacios.
+- La licencia o franquicia (Marvel, DC...) va solo si es parte del nombre oficial del producto. Nunca nombres otras marcas.
+
+Reglas de la descripción (description):
+- Texto plano en español rioplatense neutro y profesional: sin HTML, emojis, negritas ni links.
+- Usá solo los datos que te paso. Si un dato no está, no lo menciones ni lo supongas.
+- Estructura: un párrafo breve que presente el producto y una lista con guiones de las características confirmadas. Si hay accesorios incluidos, una sección INCLUYE.
+- No escribas el estado ni los defectos: se agregan aparte, tal como los informó la revisión.
+- Sin precio, envío, medios de pago, stock, datos de contacto ni promesas que no estén en los datos.
+- Máximo 1200 caracteres.
+```
+
+### Armado y controles (`src/meli/listing/payload.py`, código puro)
+
+- **User Products** (tag `user_product_seller`): `family_name` y nunca `title`.
+- **Estado:** atributo `ITEM_CONDITION` con el `value_id` de la categoría. El campo `condition`
+  no se envía (la doc lo depreca). Si la categoría no admite el estado (por ejemplo, "Caja
+  abierta" en Figuras de Acción), bloquea y explica qué elegir.
+- **Atributos de la identificación:** solo los que existen en la categoría, con `value_id` cuando
+  el valor está en su lista.
+- **Código de barras:** de la foto o de `info.txt` (`código de barras: 779...`). Si no tiene, se
+  envía el motivo de la lista `EMPTY_GTIN_REASON` por `value_id` (probado con la cuenta real).
+- **SKU:** `SELLER_SKU` = `LISTING_SKU_PREFIX-<número de producto>`, la llave anti-duplicados.
+- **Garantía:** `LISTING_WARRANTY_TYPE`/`LISTING_WARRANTY_TIME`. Un reacondicionado exige 90 días
+  o más.
+- **Envío:** el modo obligatorio de la cuenta (`/users/{id}/shipping_preferences`).
+- **Bloquean:** falta de estado o de precio, precio por debajo del mínimo de la categoría,
+  catálogo obligatorio sin coincidencia exacta, nombre inválido y errores de `/items/validate`.
+- **Avisan:** precio fuera del rango recomendado o por debajo del costo, una sola foto, motivos
+  de revisión del producto y advertencias de Mercado Libre.
+
+### Publicación (`src/meli/orchestrator/listing.py`)
+
+1. `preparar`: textos (IA, o reuso), armado y `POST /items/validate` (gratis, no publica).
+   Antes de subir las fotos se ignora solo el error de fotos faltantes.
+2. `revisar`: vista previa con aprobar y publicar, editar (nombre, precio, cantidad,
+   descripción, tipo de publicación; sin IA) o rechazar. Para aprobar hay que escribir
+   "publicar".
+3. `publish`:
+   - marca `publicando` **antes** de tocar la red;
+   - busca el SKU en la cuenta: si existe, lo recupera en lugar de duplicar;
+   - sube las fotos de a una, recodificadas sin EXIF (sin GPS) y a 1920 px como máximo;
+   - vuelve a validar con las fotos y recién ahí hace `POST /items`, **sin reintentos**;
+   - carga la descripción y guarda `listings` y `price_history`.
+4. **Sin respuesta o error 5xx al crear:** queda en `publicando`. `./meli publicar N` solo
+   verifica por SKU y nunca vuelve a crear automáticamente.
+
+### Arreglos con un clic (`src/meli/orchestrator/workflow.py`)
+
+Estado, código de barras y producto del catálogo se escriben en `info.txt` y `reflow` recalcula:
+escaneo sin espera, estado (sin IA), identificación (gratis), preguntas, precio (solo si la
+investigación es reusable o se confirma el costo) y borrador. Los textos de la IA no dependen del
+estado ni de esas respuestas, así que no se vuelven a pagar.
+
+### Panel web (`src/meli/web/`)
+
+Mismo servicio que la terminal (`origin = "web"` en la auditoría):
+- **Acceso:** con el link secreto de `meli serve`, que deja una cookie HttpOnly y
+  SameSite=Strict.
+- **Formularios:** con token anti-CSRF y todo el texto escapado.
+- **Fotos:** solo las registradas en la base.
+- **Comisiones en vivo:** `/api/comisiones/{id}` calcula Clásica y Premium.
+
+### Fotos desde Google Drive (`src/meli/drive/`)
+
+No es un agente: es una fuente de fotos que se baja a `productos/`, así el resto no cambia.
+- **Acceso:** OAuth de escritorio con loopback y PKCE, permiso `drive.readonly` y refresh token
+  cifrado.
+- **Qué se baja:** `files.list` recursivo (hasta subcarpeta de producto), `alt=media`, y un
+  manifiesto por id de Drive y md5.
+- **Fechas:** se conserva la fecha de Drive, así el escáner no lo toma como "copiando".
+
+### Precisión del precio (Fase 4, mejorada en la 5)
+
+- Mercado Libre de todos los países está bloqueado en la búsqueda.
+- Si el informe no trae precios de Argentina, se hace una segunda vuelta corta solo con tiendas
+  locales; los dos informes se unen sin repetir URLs.
+- `PricingResult.confidence` (alta / media / baja) y `PRICING_IMPORT_FACTOR` (1 = sin ajuste).
+
+## 8. Agentes pendientes (contrato previsto)
+
 - **Monitor (Fase 8-9):** propone ajustes de precio. Nunca cruza los límites configurados sin
   aprobación (`PRICE_AUTO_UPDATE=false` por defecto). Combina las referencias de precios de
   Mercado Libre (`/suggestions/items/{id}/details`) con la investigación propia.
@@ -506,3 +610,7 @@ Los agentes se prueban sin gastar llamadas reales:
 - **Casos de error:** rechazo, respuesta cortada, 401 y 429.
 - **Agentes falsos** (`FakeAgent`, `FakeGroupingAgent`) para probar la orquestación, la política,
   la normalización, los nombres, el movimiento de archivos y el CLI de punta a punta.
+- **Fase 5:** `FakeAPI` simula los endpoints de publicación (validate, fotos, ítem, descripción,
+  SKU). Cubre: duplicados recuperados por SKU, la falta de respuesta que nunca vuelve a crear y el
+  rechazo que vuelve a borrador. El panel web se prueba con `TestClient`: acceso, CSRF, escape de
+  HTML y lote. Drive usa `respx` y el servidor loopback real.

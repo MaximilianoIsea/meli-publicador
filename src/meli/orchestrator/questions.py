@@ -18,7 +18,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from meli.agents.schemas import VisionResult, load_vision_result
+from meli.agents.schemas import Detected, VisionResult, load_vision_result
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
 
 BLOCKS, IMPROVES, PUBLISH, OPTIONAL = "BLOQUEA", "MEJORA", "PUBLICAR", "OPCIONAL"
@@ -62,6 +62,20 @@ class ProductQuestions:
         return any(q.level == BLOCKS for q in self.questions)
 
 
+SERIES_KEYS = ("numero de la coleccion", "numero de coleccion", "numero")
+BRAND_KEYS = ("marca", "fabricante")
+
+
+def with_declared(result: VisionResult, notes: dict) -> VisionResult:
+    """Lo que declaró el vendedor (marca, número de colección) completa lo que no se vio en las fotos."""
+    declared = {normalize_key(k): v for k, v in (notes.get("extra") or {}).items() if v}
+    for keys, field in ((BRAND_KEYS, "brand"), (SERIES_KEYS, "series_number")):
+        value = next((declared[k] for k in keys if k in declared), None)
+        if value and not getattr(result, field).value:
+            setattr(result, field, Detected(value=value, confidence=1.0, evidence="declarado por el vendedor"))
+    return result
+
+
 def answered_keys(notes: dict) -> set[str]:
     keys = {normalize_key(k) for k in (notes.get("extra") or {})}
     if notes.get("condition"):
@@ -103,6 +117,12 @@ def build_questions(product: Product, result: VisionResult, ident: CatalogIdenti
         questions.append(Question(
             "foto_codigo", "Foto del código de barras de la caja", IMPROVES, "photo",
             help="Con el código el producto se identifica exacto en el catálogo. Dejá la foto en la carpeta.",
+        ))
+
+    if collectible and not result.series_number.value and not (set(SERIES_KEYS) & done):
+        questions.append(Question(
+            "Número de la colección", "Número de la colección", IMPROVES,
+            help="Está en la base, la caja o el fascículo (ej. Funko #128, Eaglemoss n.º 9). Sin él no se sabe qué figura es.",
         ))
 
     if not result.unbranded and not result.brand.value and not ({"marca", "fabricante"} & done):
@@ -165,7 +185,8 @@ class QuestionPlanner:
 
     def _for_product(self, session: Session, product: Product) -> ProductQuestions | None:
         if product.status in (ProductStatus.PENDING_ANALYSIS, ProductStatus.DUPLICATE, ProductStatus.FOLDER_MISSING,
-                              ProductStatus.NO_IMAGES, ProductStatus.ANALYSIS_ERROR):
+                              ProductStatus.NO_IMAGES, ProductStatus.ANALYSIS_ERROR, ProductStatus.PUBLISHED,
+                              ProductStatus.REJECTED):
             return None
         analysis = session.scalars(
             select(VisionAnalysis).where(VisionAnalysis.product_id == product.id,

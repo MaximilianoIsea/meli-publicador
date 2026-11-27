@@ -38,12 +38,14 @@ class FeeCalculator:
     def listing_type(self) -> str:
         return self._listing_type
 
-    def quote(self, price: float, category_id: str, billable_weight_g: int | None) -> FeeQuote:
+    def quote(self, price: float, category_id: str, billable_weight_g: int | None,
+              listing_type: str | None = None) -> FeeQuote:
+        listing_type = listing_type or self._listing_type
         params = {
             "price": round(price),
             "currency_id": "ARS",
             "category_id": category_id,
-            "listing_type_id": self._listing_type,
+            "listing_type_id": listing_type,
             "logistic_type": self._logistic_type,
             "shipping_mode": self._shipping_mode,
         }
@@ -51,7 +53,7 @@ class FeeCalculator:
             params["billable_weight"] = billable_weight_g
         body = self._meli.get(f"/sites/{self._site}/listing_prices", params=params)
         if isinstance(body, list):  # sin listing_type_id la API devuelve todos los tipos
-            body = next((b for b in body if b.get("listing_type_id") == self._listing_type), body[0] if body else {})
+            body = next((b for b in body if b.get("listing_type_id") == listing_type), body[0] if body else {})
         details = body.get("sale_fee_details") or {}
         return FeeQuote(
             price=price,

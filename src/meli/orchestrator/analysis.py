@@ -165,4 +165,5 @@ class ProductAnalyzer:
 
 _NOT_REFRESHABLE = (
     ProductStatus.PENDING_ANALYSIS, ProductStatus.DUPLICATE, ProductStatus.FOLDER_MISSING, ProductStatus.NO_IMAGES,
+    ProductStatus.PUBLISHED,  # los cambios de una publicación activa son de la Fase 6 (monitoreo)
 )

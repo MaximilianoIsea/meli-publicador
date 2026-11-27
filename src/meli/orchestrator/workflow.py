@@ -1,0 +1,91 @@
+"""Arreglos con un clic (Fase 5): la misma lógica para la terminal y la web.
+
+Cada arreglo escribe la respuesta en info.txt (la fuente de verdad del vendedor) y recalcula lo
+que corresponde sin IA: estado, identificación (gratis), precio (reusa la investigación vigente)
+y borrador. Si el precio necesitara una investigación nueva, no se paga sola: se informa el
+costo estimado y hace falta confirmarla (`allow_research=True`).
+"""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from meli.db.models import Product
+from meli.ingest.notes import update_notes_file
+from meli.ingest.scanner import FolderScanner
+from meli.orchestrator.analysis import ProductAnalyzer
+from meli.orchestrator.identification import ProductIdentifier
+from meli.orchestrator.listing import ListingService
+from meli.orchestrator.pricing import ProductPricer
+from meli.orchestrator.questions import QuestionPlanner
+
+CONDITION_WORDS = {"new": "nuevo", "used": "usado", "refurbished": "reacondicionado", "open_box": "caja abierta"}
+
+
+@dataclass
+class ReflowReport:
+    product_id: int
+    steps: list[str] = field(default_factory=list)
+    needs_research: bool = False
+    research_cost: float = 0.0
+    listing_id: int | None = None
+    ready: bool = False
+
+
+class Workflow:
+    def __init__(self, sessions: sessionmaker[Session], products_dir: Path, *, scanner: FolderScanner,
+                 refresher: ProductAnalyzer, identifier: ProductIdentifier, pricer: ProductPricer | None,
+                 listings: ListingService):
+        self._sessions = sessions
+        self._root = products_dir
+        self._scanner = scanner
+        self._refresher = refresher
+        self._identifier = identifier
+        self._pricer = pricer
+        self._listings = listings
+
+    # --- arreglos ----------------------------------------------------------
+    def set_condition(self, product_id: int, condition: str) -> None:
+        self._write(product_id, {"estado": CONDITION_WORDS[condition]})
+
+    def set_barcode(self, product_id: int, value: str) -> None:
+        self._write(product_id, {"código de barras": value.strip()})
+
+    def choose_catalog(self, product_id: int, catalog_product_id: str | None) -> None:
+        self._write(product_id, {"catalogo": catalog_product_id or "ninguno"})
+
+    def set_answer(self, product_id: int, key: str, value: str) -> None:
+        self._write(product_id, {key: value.strip()})
+
+    # --- recalcular --------------------------------------------------------
+    def reflow(self, product_id: int, allow_research: bool = False) -> ReflowReport:
+        report = ReflowReport(product_id)
+        self._scanner.scan()  # toma el info.txt nuevo (sin IA: la huella es de las fotos)
+        if product_id in self._refresher.notes_changed_ids():
+            self._refresher.refresh_from_notes(product_id)
+            report.steps.append("Estado recalculado con tu respuesta (sin IA).")
+        if product_id in self._identifier.pending_ids():
+            self._identifier.identify(product_id)
+            report.steps.append("Identificación en Mercado Libre actualizada (gratis).")
+        QuestionPlanner(self._sessions, self._root).update()
+        if self._pricer is not None and product_id in self._pricer.pending_ids():
+            if self._pricer.needs_research(product_id) and not allow_research:
+                report.needs_research = True
+                report.research_cost = self._pricer.estimated_research_cost()
+                report.steps.append(f"El precio necesita una investigación nueva (≈ US$ {report.research_cost:.2f}).")
+                return report
+            self._pricer.price(product_id)
+            report.steps.append("Precio recalculado.")
+        prepared = self._listings.prepare(product_id)
+        report.listing_id, report.ready = prepared.listing_id, prepared.ready
+        if prepared.message:
+            report.steps.append(prepared.message)
+        else:
+            report.steps.append("Publicación armada y validada de nuevo" + (" (con IA)." if prepared.ai_used else " (sin IA)."))
+        return report
+
+    def _write(self, product_id: int, values: dict[str, str]) -> None:
+        with self._sessions() as session:
+            folder = self._root / session.get(Product, product_id).folder_path
+        update_notes_file(folder, values)

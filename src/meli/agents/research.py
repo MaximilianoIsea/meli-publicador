@@ -5,8 +5,11 @@ Diseño:
   `report_prices` con `strict: true` para informar el resultado con un esquema garantizado.
   No se usan salidas estructuradas (`output_config.format`) porque son incompatibles con las
   citas que genera la búsqueda web.
-- Los dominios de Mercado Libre se bloquean en la búsqueda: el proyecto no hace scraping de ML.
-  El precio dentro de ML entra por la API oficial (precio ganador del catálogo).
+- Los dominios de Mercado Libre de todos los países se bloquean en la búsqueda: el proyecto no
+  hace scraping de ML. El precio dentro de ML entra por la API oficial (precio ganador del
+  catálogo). Con solo el de Argentina bloqueado, las búsquedas se iban a ML de otros países.
+- Si el informe no trae ningún precio de Argentina, una segunda vuelta corta busca solo en
+  tiendas argentinas (los precios del exterior no incluyen impuestos de importación).
 - El código verifica que cada URL informada haya aparecido en los resultados de búsqueda:
   un precio sin URL verificable se descarta en el motor de precios.
 """
@@ -23,17 +26,36 @@ from meli.agents.claude import FALLBACK_KWARGS, AgentError, api_errors
 
 log = logging.getLogger(__name__)
 
-MELI_DOMAINS = ["mercadolibre.com.ar", "mercadolibre.com", "mercadolivre.com.br", "mercadoshops.com.ar"]
-MAX_TURNS = 6
+# Mercado Libre de todos los países (cada dominio cubre sus subdominios, ej. listado.mercadolibre.com.co)
+MELI_DOMAINS = [
+    "mercadolibre.com", "mercadolibre.com.ar", "mercadoshops.com.ar", "mercadolivre.com.br", "mercadolivre.com",
+    "mercadolibre.com.mx", "mercadolibre.com.co", "mercadolibre.cl", "mercadolibre.com.uy", "mercadolibre.com.pe",
+    "mercadolibre.com.ve", "mercadolibre.com.ec", "mercadolibre.com.bo", "mercadolibre.com.py", "mercadolibre.com.do",
+    "mercadolibre.com.pa", "mercadolibre.co.cr", "mercadolibre.com.gt", "mercadolibre.com.hn", "mercadolibre.com.ni",
+    "mercadolibre.com.sv",
+]
+MAX_TURNS = 8
+LOCAL_RETRY_SEARCHES = 3
+LOCAL_RETRY_PROMPT = (
+    "No informaste ningún precio de Argentina, y los del exterior no incluyen impuestos de importación. "
+    "Hacé hasta {n} búsquedas más, solo de tiendas que venden en Argentina (en español, con el nombre del "
+    "producto y palabras como precio, comprar o Argentina; por ejemplo jugueterías, tiendas de coleccionables, "
+    "casas de muebles o de electrónica según el producto). Después volvé a llamar a report_prices con todo lo "
+    "que encontraste, incluido lo anterior."
+)
 
 SYSTEM_PROMPT = """\
 Sos un investigador de precios para vendedores de Mercado Libre Argentina. Buscás en la web \
 el precio actual del producto exacto que te describen y sus especificaciones oficiales.
 
 Cómo buscar:
-- Priorizá tiendas argentinas y la tienda oficial o el sitio del fabricante en Argentina. Usá \
-tiendas o marketplaces de otros países (Amazon, eBay, etc.) solo como respaldo, sobre todo para \
-precios de usados.
+- Mercado Libre (de cualquier país) está bloqueado: no lo busques. El precio dentro de Mercado \
+Libre lo trae el sistema por la API oficial.
+- Empezá por Argentina: 1 o 2 búsquedas en español con el nombre del producto y "precio" o \
+"comprar", apuntando a tiendas argentinas y a la tienda oficial o el sitio del fabricante en \
+Argentina.
+- Recién si con eso no tenés al menos 2 precios de Argentina, usá tiendas o marketplaces de \
+otros países (Amazon, eBay, etc.) como respaldo, sobre todo para precios de usados.
 - Para las especificaciones, priorizá la página oficial del fabricante.
 - Buscá precios del producto nuevo y, si el artículo no es nuevo, también de artículos en el \
 mismo estado (usados, caja abierta o reacondicionados).
@@ -205,10 +227,12 @@ def describe_product(facts: dict) -> str:
 
 
 class ResearchAgent:
-    def __init__(self, client: anthropic.Anthropic, *, model: str, effort: str, max_searches: int):
+    def __init__(self, client: anthropic.Anthropic, *, model: str, effort: str, max_searches: int,
+                 local_retry: bool = True):
         self._client = client
         self._model = model
         self._effort = effort
+        self._local_retry = local_retry
         self._tools = [
             {
                 "type": "web_search_20260209",
@@ -224,6 +248,8 @@ class ResearchAgent:
         outcome = ResearchOutcome(report=ResearchReport(observations=[], specs=[], summary=""))
         messages: list[dict] = [{"role": "user", "content": describe_product(facts)}]
         reminded = False
+        retried = not self._local_retry
+        previous: ResearchReport | None = None
 
         for _ in range(MAX_TURNS):
             with api_errors(self._model):
@@ -257,9 +283,18 @@ class ResearchAgent:
             report = next((b for b in response.content if b.type == "tool_use" and b.name == "report_prices"), None)
             if report is not None:
                 try:
-                    outcome.report = ResearchReport.model_validate(report.input)
+                    outcome.report = _merge(previous, ResearchReport.model_validate(report.input))
                 except ValidationError as exc:
                     raise AgentError("El informe de precios vino con un formato inválido.") from exc
+                if not retried and not any(o.is_argentina for o in outcome.report.observations):
+                    # Segunda vuelta corta, solo Argentina: mismo historial (cacheado), pocas búsquedas
+                    retried, previous = True, outcome.report
+                    messages.append({"role": "assistant", "content": response.content})
+                    messages.append({"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": report.id, "content": "Recibido."},
+                        {"type": "text", "text": LOCAL_RETRY_PROMPT.format(n=LOCAL_RETRY_SEARCHES)},
+                    ]})
+                    continue
                 log.info(
                     "research_ok",
                     extra={"observations": len(outcome.report.observations), "searched_urls": len(outcome.search_urls)},
@@ -275,3 +310,20 @@ class ResearchAgent:
                 continue
             break
         raise AgentError("La investigación de precios no terminó con un informe. Probá de nuevo.")
+
+
+def _merge(previous: ResearchReport | None, current: ResearchReport) -> ResearchReport:
+    """Une el informe de la segunda vuelta con el primero, sin repetir URLs."""
+    if previous is None:
+        return current
+
+    def union(old: list, new: list, key) -> list:
+        seen = {key(x) for x in new}
+        return new + [x for x in old if key(x) not in seen]
+
+    return ResearchReport(
+        observations=union(previous.observations, current.observations, lambda o: (normalize_url(o.url), o.price)),
+        specs=union(previous.specs, current.specs, lambda s: (s.name, s.value)),
+        attributes=union(previous.attributes, current.attributes, lambda a: a.id),
+        summary=current.summary or previous.summary,
+    )

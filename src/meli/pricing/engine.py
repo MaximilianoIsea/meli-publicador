@@ -80,6 +80,9 @@ class PricingInput:
     usd_rate: ExchangeRate | None
     min_sources: int = 2
     generic: bool = False  # producto sin marca: se valúa con artículos parecidos
+    # Multiplica las referencias que solo son del exterior (impuestos y envío de importación).
+    # 1.0 = sin ajuste; calibralo comparando con ventas reales en Argentina.
+    import_factor: float = 1.0
 
 
 @dataclass
@@ -90,6 +93,14 @@ class PricingResult:
     strategies: dict[str, float]
     steps: list[str] = field(default_factory=list)
     review_reasons: list[str] = field(default_factory=list)
+    confidence: str = "baja"  # alta / media / baja: qué tan respaldado está el precio
+
+
+CONFIDENCE_LABELS = {
+    "alta": "alta (precios de Argentina del mismo producto)",
+    "media": "media (pocos precios de Argentina, o artículos parecidos)",
+    "baja": "baja (solo precios del exterior o sin precios): revisalo antes de publicar",
+}
 
 
 def ars(value: float) -> str:
@@ -192,6 +203,9 @@ def calculate(data: PricingInput) -> PricingResult:
     elif new_intl:
         reference_new = statistics.median(new_intl)
         steps.append(f"Referencia de nuevo: mediana de {len(new_intl)} precio(s) internacionales = {ars(reference_new)}.")
+        if data.import_factor != 1.0:
+            reference_new *= data.import_factor
+            steps.append(f"Ajuste por importación (PRICING_IMPORT_FACTOR): × {data.import_factor} = {ars(reference_new)}.")
         reasons.append("No hay precios de nuevo en Argentina: la referencia sale de precios internacionales "
                        "convertidos, que no incluyen impuestos de importación. Revisá el precio.")
 
@@ -265,4 +279,14 @@ def calculate(data: PricingInput) -> PricingResult:
             "Estrategias: " + ", ".join(f"{STRATEGY_LABELS[k]} {ars(v)}" for k, v in strategies.items())
             + " (redondeadas a precios terminados en 900)."
         )
-    return PricingResult(obs, reference_new, base, strategies, steps, reasons)
+    local_used = [o for o in used_sources if o.is_local]
+    if not base or not local_used:
+        confidence = "baja"
+    elif len(local_used) >= data.min_sources and not data.generic and (new_local or comparable_local):
+        confidence = "alta"
+    else:
+        confidence = "media"
+    if buy_box and base:
+        confidence = "alta"  # precio ganador del catálogo: referencia oficial de Mercado Libre
+    steps.append(f"Precisión del precio: {CONFIDENCE_LABELS[confidence]}.")
+    return PricingResult(obs, reference_new, base, strategies, steps, reasons, confidence)

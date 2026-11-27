@@ -185,7 +185,7 @@ def test_research_sends_cache_control_and_counts_searches():
                       "cache_creation_input_tokens": 2000, "server_tool_use": {"web_search_requests": 3}}})
 
     client = anthropic.Anthropic(api_key="k", max_retries=0, http_client=DefaultHttpxClient(transport=httpx2.MockTransport(handler)))
-    outcome = ResearchAgent(client, model="claude-opus-5-5", effort="medium", max_searches=5).research({"product_type": "Mesa"})
+    outcome = ResearchAgent(client, model="claude-opus-5-5", effort="medium", max_searches=5, local_retry=False).research({"product_type": "Mesa"})
     assert requests[0]["cache_control"] == {"type": "ephemeral"}
     assert requests[0]["output_config"]["effort"] == "medium"
     assert requests[0]["tools"][0]["max_uses"] == 5
@@ -214,3 +214,12 @@ def test_costs_command(sessions, root, monkeypatch):  # noqa: F811
     out = CliRunner().invoke(app, ["costs"]).output
     assert "4 búsquedas web" in out
     assert "reutilizada: 1" in out
+
+
+def test_fresh_research_skips_reuse(sessions, root):  # noqa: F811
+    pid = identified(sessions, root)
+    research = CountingResearch()
+    pr = pricer(sessions, research=research)
+    pr.price(pid)
+    pr.price(pid, fresh=True)
+    assert research.calls == 2

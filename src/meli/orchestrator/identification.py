@@ -22,7 +22,7 @@ from meli.catalog.requirements import build_requirements
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
 from meli.db.session import as_utc
 from meli.errors import MeliAPIError
-from meli.orchestrator.questions import normalize_key
+from meli.orchestrator.questions import normalize_key, with_declared
 from meli.orchestrator.related import find_related, related_review_reasons
 
 log = logging.getLogger(__name__)
@@ -109,10 +109,8 @@ class ProductIdentifier:
             fingerprint, condition, folder = product.fingerprint, product.condition, product.folder_path
             notes_hash = product.notes_hash
             declared = (product.seller_notes or {}).get("extra") or {}
-            # La marca que declara el vendedor (pregunta "Marca") se usa para buscar en el catálogo
-            declared_brand = next((v for k, v in declared.items() if normalize_key(k) in ("marca", "fabricante")), None)
-            if declared_brand and not result.brand.value:
-                result.brand = Detected(value=declared_brand, confidence=1.0, evidence="declarada por el vendedor")
+            # Marca y número de colección declarados (preguntas) se usan para buscar en el catálogo
+            result = with_declared(result, product.seller_notes or {})
 
         try:
             data = self._lookup(result, condition, declared)

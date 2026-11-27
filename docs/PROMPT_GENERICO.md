@@ -76,9 +76,12 @@ Quien lo use no es necesariamente programador. Por eso:
 | `./meli organize [carpeta]` | Agrupa fotos sueltas, o una carpeta mezclada, en una subcarpeta por producto |
 | `./meli scan` / `./meli analyze [ids]` / `./meli identify [ids]` / `./meli price [ids]` | Pasos sueltos (`--reintentar` incluye los que fallaron) |
 | `./meli products` / `./meli show <id>` | Lista y detalle: fotos con avisos, datos con confianza, estado y motivos de revisión |
+| `./meli preparar [ids]` / `./meli revisar [ids]` | Arma y valida la publicación; vista previa para aprobar, editar o rechazar |
+| `./meli publicar <n>` / `./meli publicaciones` | Retoma una publicación cortada y lista las publicaciones |
 
 Estados del producto: `pendiente_analisis`, `analizado`, `identificado`, `con_precio`, `requiere_revision`,
-`error_analisis`, `sin_imagenes`, `duplicado`, `carpeta_no_encontrada`.
+`error_analisis`, `sin_imagenes`, `duplicado`, `carpeta_no_encontrada`, `falta_info`, `borrador`,
+`publicado`, `rechazado`.
 
 `info.txt` opcional por carpeta, una línea por dato (`estado: nuevo|caja abierta|usado|reacondicionado`,
 `cantidad: N`, `costo: N`, `peso: 800 g`, `notas: ...`). Un valor inválido deja el producto en error con un mensaje
@@ -238,7 +241,9 @@ Prompt de sistema:
 Sos un investigador de precios para vendedores de Mercado Libre Argentina. Buscás en la web el precio actual del producto exacto que te describen y sus especificaciones oficiales.
 
 Cómo buscar:
-- Priorizá tiendas argentinas y la tienda oficial o el sitio del fabricante en Argentina. Usá tiendas o marketplaces de otros países (Amazon, eBay, etc.) solo como respaldo, sobre todo para precios de usados.
+- Mercado Libre (de cualquier país) está bloqueado: no lo busques. El precio dentro de Mercado Libre lo trae el sistema por la API oficial.
+- Empezá por Argentina: 1 o 2 búsquedas en español con el nombre del producto y "precio" o "comprar", apuntando a tiendas argentinas y a la tienda oficial o el sitio del fabricante en Argentina.
+- Recién si con eso no tenés al menos 2 precios de Argentina, usá tiendas o marketplaces de otros países (Amazon, eBay, etc.) como respaldo, sobre todo para precios de usados.
 - Para las especificaciones, priorizá la página oficial del fabricante.
 - Buscá precios del producto nuevo y, si el artículo no es nuevo, también de artículos en el mismo estado (usados, caja abierta o reacondicionados).
 
@@ -322,14 +327,76 @@ estrategias, cotización).
     categoría antes de aceptarlo (origen "web").
   - Lo declarado por el vendedor siempre manda; los artículos sin marca no usan el nivel 1.
 
+### Listing Agent y publicación (Fase 5)
+
+- **El agente solo redacta:** 2 o 3 nombres y la descripción, con datos confirmados (nunca el
+  costo). Código: limpieza del nombre, reglas de Mercado Libre, nombre de respaldo armado por
+  código, texto plano y sección de **estado y defectos escrita por código**. Reuso de textos si
+  los datos no cambiaron.
+- **Armado por código:** `family_name` en User Products; `ITEM_CONDITION` con `value_id` (sin el
+  campo `condition`, que se depreca); atributos de la categoría con `value_id`; código de barras
+  o motivo `EMPTY_GTIN_REASON` por `value_id`; `SELLER_SKU` como llave anti-duplicados;
+  garantía (reacondicionado de 90 días o más) y el envío obligatorio de la cuenta.
+- **Controles:** bloquean (estado no admitido, precio mínimo, catálogo obligatorio, nombre
+  inválido, errores de `/items/validate`) o avisan (rango de precio, costo, una sola foto,
+  motivos de revisión).
+- **Comandos:** `preparar` (textos + validación, no publica), `revisar` (aprobar escribiendo
+  "publicar", editar o rechazar), `publicar N` (retoma) y `publicaciones`.
+- **Publicación segura:** estado `publicando` antes de la red, búsqueda por SKU antes de crear,
+  fotos recodificadas sin EXIF, nueva validación con las fotos, `POST /items` sin reintentos y
+  descripción aparte. Si no hay respuesta, retomar solo verifica por SKU.
+
+Prompt de sistema del Listing Agent:
+
+```text
+Sos redactor de publicaciones de Mercado Libre Argentina. Con los datos que te paso, escribí el nombre de la publicación y la descripción.
+
+Reglas del nombre (names):
+- Proponé 2 o 3 opciones y elegí la mejor en best (posición desde 0).
+- Estructura: Producto + Marca + Modelo + especificaciones que ayuden a identificarlo (ej.: "Figura Funko Pop Marvel War Machine 128"). Debe entrar en el largo máximo que te indico.
+- Sin estado (nuevo, usado, caja abierta), envío, cuotas, stock, ofertas ni garantía.
+- Sin signos de puntuación ni símbolos; palabras separadas por espacios.
+- La licencia o franquicia (Marvel, DC...) va solo si es parte del nombre oficial del producto. Nunca nombres otras marcas.
+
+Reglas de la descripción (description):
+- Texto plano en español rioplatense neutro y profesional: sin HTML, emojis, negritas ni links.
+- Usá solo los datos que te paso. Si un dato no está, no lo menciones ni lo supongas.
+- Estructura: un párrafo breve que presente el producto y una lista con guiones de las características confirmadas. Si hay accesorios incluidos, una sección INCLUYE.
+- No escribas el estado ni los defectos: se agregan aparte, tal como los informó la revisión.
+- Sin precio, envío, medios de pago, stock, datos de contacto ni promesas que no estén en los datos.
+- Máximo 1200 caracteres.
+```
+
+### Panel web, arreglos con un clic y Google Drive (Fase 5)
+
+- **Arreglos con un clic** (estado, código de barras, catálogo):
+  - se escriben en `info.txt` y se recalcula sin IA;
+  - el precio solo se recalcula si la investigación es reusable o se confirma el costo;
+  - los textos de la IA no dependen del estado.
+- **Calidad estimada antes de publicar, Clásica contra Premium con números, aprobación por lote**
+  (solo sin pendientes ni avisos) y **auditoría** de cada acción (`listing_events`).
+- **Panel web responsive** (`meli serve`):
+  - entrada por link secreto, cookie HttpOnly/SameSite=Strict, anti-CSRF y todo el texto escapado;
+  - fotos solo registradas;
+  - comisión en vivo y elección del catálogo con fotos.
+- **Google Drive de solo lectura:**
+  - OAuth de escritorio (loopback + PKCE), `drive.readonly` (restringido; en Testing con cuenta
+    personal vence a los 7 días) y token cifrado;
+  - baja a `productos/` solo lo nuevo, con manifiesto por id y md5, conservando la fecha de Drive;
+  - nunca escribe en Drive.
+- **Precios:**
+  - bloquear Mercado Libre de todos los países en la búsqueda;
+  - segunda vuelta corta solo con tiendas argentinas si no hubo precios locales;
+  - precisión alta / media / baja (baja = aviso y nunca autopublicar);
+  - factor de importación configurable;
+  - pregunta del número de colección para coleccionables.
+
 ### Agentes pendientes
 
-- **Listing Agent:** título o `family_name` y descripción, solo con datos verificados e
-  incluyendo los defectos.
 - **Monitor:** propone ajustes dentro de límites y combina las referencias de precios de ML con
   la investigación propia.
 
-En los dos, el payload y los límites son código.
+En el monitor, el payload y los límites son código.
 
 ## Seguridad y robustez
 
@@ -348,6 +415,7 @@ En los dos, el payload y los límites son código.
 - Condición: preferir el atributo `ITEM_CONDITION` sobre `condition`. Sus valores dependen de la categoría y hay que leerlos de la API. Además de Nuevo / Usado / Reacondicionado, existe **"Caja abierta"**, que no está en la doc pero sí en la API (por ejemplo, los termos no la admiten).
 - `/products/search` y `/products/{id}` **requieren token**. `domain_discovery`, `/categories/{id}` y `/categories/{id}/attributes` son públicos. Los resultados de `/products/search` traen `settings.listing_strategy` (`catalog_required` = se publica obligatoriamente en catálogo).
 - Fotos: `POST /pictures/items/upload` (multipart), mínimo 500 px, ideal 1200×1200, máximo 10 MB.
+- `POST /items/validate` valida sin publicar: 400 con `cause` (`type` error bloquea, warning informa). Sin fotos devuelve `item.listing_type_id.requiresPictures`. `EMPTY_GTIN_REASON` solo se acepta por `value_id`, y en Figuras de Acción no alcanza para un producto nuevo de marca: ahí el GTIN es obligatorio (verificado el 27/11/2026). Buscar por SKU: `/users/{id}/items/search?seller_sku=`.
 - La descripción se crea aparte, después del ítem: `POST /items/{id}/description`.
 - `/items?ids=` está deprecado: usar `/items/bulk?ids=`.
 - Comisiones: `/sites/MLA/listing_prices` (token). Desde el 12/03/2026 el cargo fijo depende de la logística y del peso facturable (`billable_weight` en gramos, obligatorio en Argentina).
