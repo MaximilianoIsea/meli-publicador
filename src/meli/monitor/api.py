@@ -68,6 +68,12 @@ class MonitorAPI:
                                                 params={"last": days, "unit": "day"})) or {}
         return body.get("total_visits")
 
+    def visits_daily(self, item_id: str, days: int = 90) -> dict[str, int]:
+        """Visitas por día (time_window, unit=day): fecha ISO -> visitas."""
+        body = _optional(lambda: self._meli.get(f"/items/{item_id}/visits/time_window",
+                                                params={"last": days, "unit": "day"})) or {}
+        return {r["date"][:10]: int(r.get("total") or 0) for r in body.get("results") or [] if r.get("date")}
+
     def price_reference(self, item_id: str) -> dict | None:
         return _optional(lambda: self._meli.get(f"/suggestions/items/{item_id}/details"))
 

@@ -426,6 +426,31 @@ Reglas de la descripción (description):
     una sola vez;
   - `plan_from_dict` descarta rutas fuera de `productos/` y archivos que ya no están.
 
+### Dashboard (Fase 10)
+
+- **Datos** (`orchestrator/dashboard.py`), solo desde la base:
+  - ventas: aumentos de "vendidos" entre revisiones, al precio de cada revisión;
+  - visitas por día: la serie que guarda el monitor (`time_window`, 90 días);
+  - gasto de IA por día y tipo;
+  - productos por etapa;
+  - deltas contra el período anterior.
+- **Forma de cada gráfico** (según la guía de visualización):
+  - número principal (ventas) y tarjetas;
+  - línea con relleno suave para las visitas;
+  - columnas apiladas (3 series) con el tope diario como línea de referencia;
+  - barras horizontales en HTML en el orden del flujo;
+  - mini-líneas por publicación.
+- **Colores:**
+  - azul, naranja y verde agua, en orden fijo;
+  - validados con el validador sobre las superficies reales (#ffffff y #232427);
+  - el verde agua en modo claro queda bajo 3:1, así que lleva leyenda y tabla.
+- **Marcas:** líneas de 2px, barras de hasta 24px con punta de 4px, 2px de aire entre segmentos,
+  grilla sólida de 1px, un solo eje.
+- **Interacción:**
+  - tooltips y línea vertical en `static/charts.js` (texto con `textContent`, también con el
+    teclado; sin scripts en línea);
+  - cada gráfico tiene su tabla.
+
 ### Monitor (sin LLM)
 
 - **Qué se monitorea:**

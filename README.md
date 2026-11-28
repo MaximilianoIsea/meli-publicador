@@ -26,7 +26,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | Panel web completo (plan de la UI) | ✅ |
 | 7. Detección automática de fotos y carpetas nuevas | ✅ |
 | 8-9. Monitoreo y actualización de precios (la "Fase 6" del plan de trabajo) | ✅ |
-| 10. Dashboard | pendiente |
+| 10. Dashboard | ✅ |
 
 ## Inicio rápido
 
@@ -340,6 +340,22 @@ No hace falta correr comandos cada vez que sacás fotos. Mientras `meli serve` e
 
 **Fotos sueltas desde la web:** "Ordenar fotos sueltas" pide confirmar el costo. Después la IA
 arma un plan con miniaturas y, recién si lo aprobás, mueve las fotos a una carpeta por producto.
+
+### Dashboard (Fase 10)
+
+En la web, **Dashboard** resume todo en una página, con filtro de 7, 30 o 90 días:
+
+- **Ventas estimadas:** las unidades vendidas por el precio de cada revisión del monitor (el
+  detalle exacto de cada venta está en Mercado Libre).
+- **Tarjetas:** publicaciones activas, unidades vendidas, visitas, conversión (ventas cada 100
+  visitas) y gasto de IA, cada una comparada con el período anterior.
+- **Gráficos:** visitas por día, gasto de IA por día (fotos, precios y textos, con tu tope
+  diario de referencia) y productos por etapa del flujo.
+- **Tabla de publicaciones:** precio, referencia del mercado, visitas con un mini-gráfico,
+  vendidas, conversión y calidad real contra la estimada antes de publicar.
+
+Cada gráfico tiene tooltip (también con el teclado) y su versión en tabla. Se arma con lo que ya
+guardaron el monitoreo y el registro de costos: abrirlo no llama a ninguna API ni gasta nada.
 
 ### Monitoreo de publicaciones
 

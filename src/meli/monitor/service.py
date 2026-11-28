@@ -136,11 +136,13 @@ class MonitorService:
             status=item.get("status", "unknown"), sub_status=list(item.get("sub_status") or []),
             price=sale.get("amount") or item.get("price"), regular_price=sale.get("regular_amount"),
             available_quantity=item.get("available_quantity"), sold_quantity=item.get("sold_quantity"),
-            visits_30d=self._api.visits_last_days(item_id), quality_score=performance.get("score"),
+            visits_30d=None, quality_score=performance.get("score"),
             reference_price=(reference.get("suggested_price") or {}).get("amount") or None,
             price_to_win=ptw.get("price_to_win") if competing else None,
             unanswered_questions=len(self._api.unanswered_questions(item_id)),
         )
+        daily = self._api.visits_daily(item_id)
+        snap.visits_30d = self._api.visits_last_days(item_id)  # el total oficial; la serie por día es para gráficos
         automation = self._api.automation_active(item_id)
         visits_total = self._api.visits_total(item_id)
         created = item.get("date_created")
@@ -174,6 +176,9 @@ class MonitorService:
             if snap.status == "closed":
                 monitored.active = False
             monitored.last_checked_at = utcnow()
+            if daily:
+                merged = {**(monitored.visits_daily or {}), **daily}
+                monitored.visits_daily = {d: merged[d] for d in sorted(merged)[-120:]}
             if monitored.listing_id:
                 listing = session.get(Listing, monitored.listing_id)
                 listing.item_status = snap.status

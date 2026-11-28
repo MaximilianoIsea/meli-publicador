@@ -429,6 +429,7 @@ class MonitoredItem(Base):
     price_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     price_ceiling: Mapped[float | None] = mapped_column(Float, nullable=True)
     quality_estimate: Mapped[int | None] = mapped_column(Integer, nullable=True)  # estimación de la Fase 5
+    visits_daily: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)  # "2026-11-28" -> visitas
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

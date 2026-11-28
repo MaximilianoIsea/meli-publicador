@@ -52,6 +52,40 @@ table{width:100%;border-collapse:collapse}td,th{padding:7px 4px;border-bottom:1p
 .steps{counter-reset:s;list-style:none;padding:0}.steps li{counter-increment:s;margin:.5em 0;padding-left:2.2em;position:relative}
 .steps li::before{content:counter(s);position:absolute;left:0;width:1.6em;height:1.6em;border-radius:50%;background:var(--blue);color:#fff;
 text-align:center;font-size:13px;line-height:1.6em}.q{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.viz,.viz-tip{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a;--grid:#e1e0d9;--axis:#c3c2b7;--ink-2:#52514e;--ink-3:#898781;
+--deemph:#b4b2ab;--surface:var(--card);margin:0 0 14px}
+@media (prefers-color-scheme:dark){.viz,.viz-tip{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--grid:#2c2c2a;--axis:#383835;
+--ink-2:#c3c2b7;--deemph:#5d5c58}}
+.viz svg{width:100%;height:auto;display:block;overflow:visible}.viz .grid{stroke:var(--grid);stroke-width:1}
+.viz .axis{stroke:var(--axis);stroke-width:1}.viz .tick{fill:var(--ink-3);font-size:11px;font-variant-numeric:tabular-nums}
+.viz .label{fill:var(--ink-2);font-size:12px}.viz .name{fill:var(--text);font-size:13px}
+.viz .line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.viz .line.s1,.spark .line.s1{stroke:var(--series-1)}
+.viz .area.s1{fill:var(--series-1);opacity:.1}.viz .dot{stroke:var(--surface);stroke-width:2}
+.viz .s1,.spark .s1{fill:var(--series-1)}.viz .s2{fill:var(--series-2)}.viz .s3{fill:var(--series-3)}
+.viz .line.s1{fill:none}.spark .line.deemph{fill:none;stroke:var(--deemph);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.spark .dot{stroke:var(--card);stroke-width:1.5}.spark{--series-1:#2a78d6;--deemph:#b4b2ab;vertical-align:middle}
+@media (prefers-color-scheme:dark){.spark{--series-1:#3987e5;--deemph:#5d5c58}}
+.viz .bar:hover,.viz .bar:focus,.viz .hbar:hover,.viz .hbar:focus{opacity:.82;outline:none}
+.hbars{display:grid;gap:10px;margin-top:6px}.hrow{display:grid;grid-template-columns:minmax(110px,38%) 1fr;gap:10px;align-items:center;font-size:14px}
+.hname{text-align:right;color:var(--text)}.htrack{display:flex;align-items:center;gap:8px;border-left:1px solid var(--axis);min-height:22px}
+.hbar{display:block;height:18px;background:var(--series-1);border-radius:0 4px 4px 0;max-width:calc(100% - 40px)}
+.hval{font-weight:400;color:var(--ink-2);font-variant-numeric:tabular-nums}.viz .hit{fill:transparent;outline:none}
+.viz .crosshair{stroke:var(--axis);stroke-width:1}.viz .reference{stroke:var(--ink-3);stroke-width:1}
+.viz .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);margin:4px 0 6px}
+.viz .legend .swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.swatch.s1{background:var(--series-1)}.swatch.s2{background:var(--series-2)}.swatch.s3{background:var(--series-3)}
+.viz-table summary{cursor:pointer;color:var(--blue);font-size:13px;margin-top:6px}.viz-table caption{text-align:left;color:var(--muted)}
+.viz-tip{position:fixed;z-index:9;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;
+padding:6px 10px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.15);pointer-events:none;max-width:260px}
+.viz-tip-value{font-weight:600}.viz-tip .key{display:inline-block;width:12px;height:2px;margin-right:6px;vertical-align:middle}
+.viz-tip .key.s1{background:var(--series-1)}.viz-tip .key.s2{background:var(--series-2)}.viz-tip .key.s3{background:var(--series-3)}
+.hero{font-size:52px;font-weight:600;line-height:1.05}.tiles{display:grid;gap:14px;grid-template-columns:repeat(2,1fr)}
+@media(min-width:900px){.tiles{grid-template-columns:repeat(5,1fr)}}.tile .value{font-size:26px;font-weight:600}
+.delta{font-size:13px}.delta.up{color:var(--green)}.delta.down{color:var(--red)}.filters{display:flex;gap:8px;margin-bottom:14px}
+.filters a{padding:7px 14px;border-radius:6px;background:var(--card);color:var(--text);text-decoration:none;box-shadow:var(--shadow);font-size:14px}
+.filters a.on{font-weight:700}.filters a.on::before{content:"✓ ";font-weight:700}
+.wide-table table{min-width:640px}
+@media(max-width:599px){.viz .tick{font-size:20px}.viz .label{font-size:20px}.hero{font-size:44px}}
 header nav{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
 .pgrid{display:grid;gap:14px;grid-template-areas:"photos" "side" "main"}.pgrid>.photos-a{grid-area:photos}
 .pgrid>.side{grid-area:side}.pgrid>.main{grid-area:main}
@@ -93,13 +127,13 @@ def chip(text: str, cls: str = "") -> str:
     return f'<span class="chip {cls}">{e(text)}</span>'
 
 
-def layout(title: str, body: str, flash: str = "", nav: bool = True) -> str:
+def layout(title: str, body: str, flash: str = "", nav: bool = True, scripts: tuple[str, ...] = ()) -> str:
     message = f'<div class="card flash">{flash}</div>' if flash else ""
-    links = ('<a href="/">Productos</a><a href="/agregar">Agregar</a><a href="/borradores">Borradores</a>'
+    links = ('<a href="/">Productos</a><a href="/dashboard">Dashboard</a><a href="/agregar">Agregar</a><a href="/borradores">Borradores</a>'
              '<a href="/publicadas">Publicadas</a><a href="/monitoreo">Monitoreo</a><a href="/tareas">Tareas</a><a href="/costos">Costos</a>') if nav else ""
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · Publicador</title>
-<style>{CSS}</style><script src="/static/htmx.min.js" defer></script></head><body>
+<style>{CSS}</style><script src="/static/htmx.min.js" defer></script>{"".join(f'<script src="{e(src)}" defer></script>' for src in scripts)}</head><body>
 <header><nav><a class="brand" href="/">Publicador</a>{links}</nav></header><main>{message}{body}</main></body></html>"""
 
 
@@ -535,3 +569,66 @@ def questions_page(title: str, item_id: str, questions: list[dict], csrf: str) -
 <textarea name="text" style="min-height:90px" maxlength="2000" required></textarea><p><button>Responder</button></p></form></div>"""
                     for q in questions)
     return f'<h1 class="wrap">Preguntas · {e(title)}</h1>' + (items or '<div class="card">No hay preguntas sin responder.</div>')
+
+
+# --- Fase 10: dashboard ----------------------------------------------------------
+def _delta(current: float, previous: float, good_up: bool = True, money: bool = False, pct: bool = False) -> str:
+    if not previous and not current:
+        return '<div class="delta muted">sin datos del período anterior</div>'
+    if not previous:
+        return '<div class="delta muted">nuevo en este período</div>'
+    change = (current - previous) / previous * 100
+    if abs(change) < 0.5:
+        return '<div class="delta muted">= igual que el período anterior</div>'
+    up = change > 0
+    cls = "up" if up == good_up else "down"
+    arrow = "▲" if up else "▼"
+    return f'<div class="delta {cls}">{arrow} {abs(change):.0f} % vs el período anterior</div>'
+
+
+def _tile(label: str, value: str, delta: str = "", extra: str = "") -> str:
+    return f'<div class="card tile"><div class="muted">{e(label)}</div><div class="value">{e(value)}</div>{delta}{extra}</div>'
+
+
+STATUS_ITEM = {"active": "activa", "paused": "pausada", "under_review": "en revisión", "closed": "cerrada",
+               "inactive": "inactiva", "sin revisar": "sin revisar"}
+
+
+def dashboard(d, charts) -> str:
+    from meli.orchestrator.dashboard import RANGES, SPEND_KINDS
+
+    filters = "".join(f'<a href="/dashboard?dias={n}" class="{"on" if n == d.days else ""}">{n} días</a>' for n in RANGES)
+    conv = f"{d.current.conversion:.1f} %" if d.current.conversion is not None else "-"
+    tiles = "".join([
+        _tile("Publicaciones activas", str(d.active)),
+        _tile("Unidades vendidas", str(d.current.sold), _delta(d.current.sold, d.previous.sold)),
+        _tile("Visitas", f"{d.current.visits:,}".replace(",", "."), _delta(d.current.visits, d.previous.visits)),
+        _tile("Conversión", conv, '<div class="delta muted">ventas cada 100 visitas</div>'),
+        _tile("Gasto de IA", f"US$ {d.current.spend:.2f}", _delta(d.current.spend, d.previous.spend, good_up=False)),
+    ])
+    hero = f"""<div class="card"><div class="muted">Ventas estimadas en los últimos {d.days} días</div>
+<div class="hero">{e(ars(d.current.revenue))}</div>{_delta(d.current.revenue, d.previous.revenue)}
+<p class="muted">Unidades vendidas por el precio de cada revisión del monitor. El detalle exacto de cada venta está en Mercado Libre.</p></div>"""
+    rows = "".join(
+        f"""<tr><td class="wrap">{f'<a href="{e(r.permalink)}" target="_blank" rel="noreferrer noopener">{e(r.title)}</a>' if r.permalink else e(r.title)}
+<div class="muted">{e(STATUS_ITEM.get(r.status, r.status))}</div></td><td style="font-variant-numeric:tabular-nums">{e(ars(r.price) if r.price else "-")}</td>
+<td style="font-variant-numeric:tabular-nums">{e(ars(r.reference) if r.reference else "-")}</td>
+<td>{charts.sparkline(r.daily, f"Visitas por día de {r.title}")} <span style="font-variant-numeric:tabular-nums">{r.visits}</span></td>
+<td style="font-variant-numeric:tabular-nums">{r.sold_period} <span class="muted">({r.sold_total} en total)</span></td>
+<td style="font-variant-numeric:tabular-nums">{f"{r.conversion:.1f} %" if r.conversion is not None else "-"}</td>
+<td style="font-variant-numeric:tabular-nums">{e(r.quality if r.quality is not None else "-")}{f' <span class="muted">(estimada {r.quality_estimate})</span>' if r.quality_estimate is not None else ""}</td></tr>"""
+        for r in d.items)
+    table = (f"""<div class="card wide-table" style="overflow-x:auto"><h2>Publicaciones</h2><table><tr><th>Publicación</th><th>Precio</th>
+<th>Referencia del mercado</th><th>Visitas</th><th>Vendidas</th><th>Conversión</th><th>Calidad</th></tr>{rows}</table></div>"""
+             if d.items else '<div class="card">Todavía no hay publicaciones en el monitoreo: <a href="/monitoreo">sumalas</a>.</div>')
+    visits = charts.line_chart("Visitas por día", "Todas tus publicaciones monitoreadas", d.dates, d.visits_series, "visitas",
+                               lambda v: f"{v:,.0f}".replace(",", "."))
+    spend = charts.stacked_columns(
+        "Gasto de IA por día", "En dólares, estimado con precios de lista", d.dates,
+        [(label, d.spend_series[kind]) for kind, label in SPEND_KINDS],
+        lambda v: f"US$ {v:.2f}", reference=d.budget or None, reference_label=f"tope diario US$ {d.budget:.2f}",
+        tick_fmt=lambda v: f"{v:g}")
+    stages = charts.hbars("Productos por etapa", "Dónde está cada producto del flujo", d.stages)
+    return (f'<h1>Dashboard</h1><nav class="filters" aria-label="Período">{filters}</nav>{hero}'
+            f'<div class="tiles">{tiles}</div><div style="height:14px"></div>'
+            f'<div class="grid two"><div>{visits}{spend}</div><div>{stages}</div></div>{table}')

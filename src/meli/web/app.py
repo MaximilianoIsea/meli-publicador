@@ -724,6 +724,15 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             return HTMLResponse(pages.fee_rows([]))
         return HTMLResponse(pages.fee_rows(fee_quotes(request, listing_id, float(digits))))
 
+    # --- Fase 10: dashboard -----------------------------------------------------
+    @app.get("/dashboard", response_class=HTMLResponse)
+    def panel_dashboard(request: Request, dias: int = 30):
+        from meli.orchestrator.dashboard import build
+        from meli.web import charts
+
+        data = build(svc(request).sessions, dias, getattr(svc(request).settings, "ai_daily_budget_usd", 0.0))
+        return HTMLResponse(pages.layout("Dashboard", pages.dashboard(data, charts), scripts=("/static/charts.js",)))
+
     # --- Fase 6: monitoreo -------------------------------------------------------
     @app.get("/monitoreo", response_class=HTMLResponse)
     def panel_monitor(request: Request):

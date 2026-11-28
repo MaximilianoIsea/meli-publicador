@@ -68,6 +68,9 @@ class FakeMonitorAPI:
     def visits_last_days(self, item_id, days=30):
         return 3
 
+    def visits_daily(self, item_id, days=90):
+        return {"2026-11-27": 1, "2026-11-28": 2}
+
     def price_reference(self, item_id):
         return {"status": "with_benchmark_high", "suggested_price": {"amount": self.reference}} if self.reference else None
 
