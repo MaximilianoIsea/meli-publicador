@@ -23,8 +23,8 @@ el producto queda en **"Requiere revisión"**: nunca se adivina.
 | Catalog Matcher (sin LLM) | ✅ Fase 3 | `src/meli/catalog/matcher.py` | Todo es código: comparación estricta con el catálogo |
 | Research Agent | ✅ Fase 4 | `src/meli/agents/research.py` | `pricing/engine.py` (Pricing Engine), verificación de URLs, `pricing/fees.py` |
 | Reconocer productos existentes | ✅ Fase 4 | Grouping Agent + `orchestrator/related.py` | Señales determinísticas: catálogo, EAN, hash perceptual, marca y modelo |
-| Listing Agent | Fase 5 | — | Validación del payload contra la categoría |
-| Monitor | Fase 8-9 | — | Límites de precio y aprobación |
+| Listing Agent | ✅ Fase 5 | `src/meli/listing/agent.py` | `listing/rules.py`, `listing/payload.py`, `/items/validate` |
+| Monitor (sin LLM) | ✅ Fase 6 (8-9 del pedido) | `src/meli/monitor/` | `monitor/rules.py`: alertas, límites de precio y aprobación |
 
 ## Convenciones comunes (`src/meli/agents/claude.py`)
 
@@ -609,11 +609,46 @@ No es un agente: es una fuente de fotos que se baja a `productos/`, así el rest
   locales; los dos informes se unen sin repetir URLs.
 - `PricingResult.confidence` (alta / media / baja) y `PRICING_IMPORT_FACTOR` (1 = sin ajuste).
 
-## 8. Agentes pendientes (contrato previsto)
+## 8. Monitor (Fase 6, sin LLM)
 
-- **Monitor (Fase 8-9):** propone ajustes de precio. Nunca cruza los límites configurados sin
-  aprobación (`PRICE_AUTO_UPDATE=false` por defecto). Combina las referencias de precios de
-  Mercado Libre (`/suggestions/items/{id}/details`) con la investigación propia.
+`src/meli/monitor/` (`api.py`, `rules.py`, `service.py`). No usa IA: todo es lectura de la API
+oficial y reglas en código (documentación consultada y endpoints probados con la cuenta real el
+2026-11-28).
+
+- **Qué se monitorea:**
+  - las publicaciones creadas por el sistema (entran solas);
+  - las que ya tenías en la cuenta, con `meli monitor adoptar` o "Sumar mis otras publicaciones".
+- **Cada revisión** (gratis, solo lectura) guarda una foto en `item_snapshots`:
+  - estado, sub-estado, stock y vendidos (`/items/{id}`);
+  - precio de venta real y promoción (`/items/{id}/sale_price`; el precio de `/items` se depreca);
+  - visitas totales y de 30 días;
+  - referencia de precios de ML (`/suggestions/items/{id}/details`) y precio para ganar en el
+    catálogo (`/items/{id}/price_to_win`);
+  - calidad real (`/item/{id}/performance`), automatización de precios de ML y preguntas sin
+    responder.
+- **Alertas** (`monitor/rules.py`, código puro, sin repetir): pausada, en revisión o cerrada; sin
+  stock; ventas; preguntas; baja de calidad; sin visitas en 30 días; y mercado alejado más de
+  `MONITOR_MARKET_ALERT_PCT` (10%). La calidad real se compara con la estimada antes de publicar
+  (calibración).
+- **Propuestas de precio:** referencia del mercado redondeada, marcando si queda dentro de tus
+  límites (por defecto ±`MONITOR_PRICE_BAND_PCT` del precio inicial, nunca por debajo de tu costo).
+- **Aplicar una propuesta:**
+  - siempre con aprobación;
+  - fuera de límites hay que escribir `aplicar`;
+  - antes se verifica que no haya automatización de precios de ML y que el precio actual sea el de
+    la propuesta (si cambiaste el precio en ML, la propuesta vence y nunca se pisa tu cambio).
+- **`PRICE_AUTO_UPDATE=true`:** aplica solo propuestas dentro de límites, de hasta
+  `MONITOR_MAX_AUTO_CHANGE_PCT` (20%) y sin promoción activa.
+- **Además:** sumar stock (`PUT /items` sin multiorigen) y responder preguntas (`POST /answers`).
+- **Frecuencia:** cada `MONITOR_INTERVAL_MINUTES` dentro de `meli serve`, y a mano con `meli monitor`.
+- **Sin webhooks:** las notificaciones de ML necesitan una URL pública; se consulta periódicamente.
+
+## 9. Pendiente
+
+- **Fase 7, detección automática de carpetas nuevas:** el escaneo ya es incremental; falta
+  dispararlo solo.
+- **Respuestas a preguntas sugeridas por la IA,** con los datos verificados de la publicación y
+  aprobación humana.
 
 ## Tests de cada agente
 

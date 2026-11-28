@@ -279,5 +279,30 @@ def build_job_queue(services: Services, workflow=None):
         progress("Bajando fotos nuevas de Google Drive...")
         return sync_quiet(settings)
 
-    return JobQueue(services.sessions, {"analizar": analizar, "investigar": investigar, "preparar": preparar,
-                                        "procesar": procesar, "drive": drive})
+    def monitorear(product_id, params, progress):
+        monitor = build_monitor(services)
+        lines = []
+        if params.get("adoptar"):
+            progress("Buscando tus publicaciones activas...")
+            adopted = monitor.adopt_account_items()
+            lines.append(f"Se sumaron {len(adopted)} publicación(es) al monitoreo.")
+        progress("Revisando publicaciones (gratis)...")
+        report = monitor.check_all()
+        return (lines + [f"Revisadas: {report.checked}. Alertas nuevas: {len(report.alerts)}. "
+                         f"Propuestas de precio: {len(report.proposals)}."]
+                + [f"Precio ajustado: {a}" for a in report.applied] + report.errors)
+
+    queue = JobQueue(services.sessions, {"analizar": analizar, "investigar": investigar, "preparar": preparar,
+                                         "procesar": procesar, "drive": drive, "monitorear": monitorear})
+    queue.schedule("monitorear", settings.monitor_interval_minutes)
+    return queue
+
+
+def build_monitor(services: Services):
+    from meli.monitor.api import MonitorAPI
+    from meli.monitor.service import MonitorService
+
+    settings = services.settings
+    return MonitorService(services.sessions, MonitorAPI(services.meli), alert_pct=settings.monitor_market_alert_pct,
+                          band_pct=settings.monitor_price_band_pct, max_auto_change_pct=settings.monitor_max_auto_change_pct,
+                          no_visits_days=settings.monitor_no_visits_days, auto_update=settings.price_auto_update)

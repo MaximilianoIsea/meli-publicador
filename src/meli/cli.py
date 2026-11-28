@@ -10,6 +10,7 @@ import typer
 from meli import cli_listing, cli_products
 from meli.cli_drive import drive_app
 from meli.cli_web import web_app
+from meli.cli_monitor import monitor_app
 from meli.config import get_settings
 from meli.errors import MeliAPIError, MeliError
 from meli.logging_setup import setup_logging
@@ -28,6 +29,7 @@ auth_app = typer.Typer(help="Vinculación OAuth con Mercado Libre.", no_args_is_
 app.add_typer(auth_app, name="auth")
 app.add_typer(drive_app, name="drive")
 app.add_typer(web_app, name="web")
+app.add_typer(monitor_app, name="monitor")
 cli_products.register(app)
 cli_listing.register(app)
 

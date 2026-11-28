@@ -96,7 +96,7 @@ def chip(text: str, cls: str = "") -> str:
 def layout(title: str, body: str, flash: str = "", nav: bool = True) -> str:
     message = f'<div class="card flash">{flash}</div>' if flash else ""
     links = ('<a href="/">Productos</a><a href="/agregar">Agregar</a><a href="/borradores">Borradores</a>'
-             '<a href="/publicadas">Publicadas</a><a href="/tareas">Tareas</a><a href="/costos">Costos</a>') if nav else ""
+             '<a href="/publicadas">Publicadas</a><a href="/monitoreo">Monitoreo</a><a href="/tareas">Tareas</a><a href="/costos">Costos</a>') if nav else ""
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · Publicador</title>
 <style>{CSS}</style><script src="/static/htmx.min.js" defer></script></head><body>
@@ -426,3 +426,77 @@ def reflow_result(steps: list[str], product_id: int, listing_id: int | None, csr
     back = (f'<p><a href="/publicacion/{listing_id}">Volver a la publicación →</a></p>' if listing_id
             else f'<p><a href="/producto/{product_id}">Volver al producto →</a></p>')
     return f'<h1>Listo</h1><div class="card"><ul>{items}</ul>{research}{redo}{back}</div>'
+
+
+# --- Fase 6: monitoreo -----------------------------------------------------------
+SEVERITY_CLASS = {"urgente": "bad", "aviso": "warn", "info": ""}
+
+
+def monitor_page(rows: list[dict], alerts: list[tuple], proposals: list[tuple], csrf: str, auto: bool) -> str:
+    """rows: {item, snap}; alerts: (alert, title); proposals: (proposal, item)."""
+    head = f"""<h1>Monitoreo</h1><div class="card row">
+<form method="post" action="/monitoreo/revisar">{hidden(csrf)}<button>Revisar ahora</button></form>
+<form method="post" action="/monitoreo/revisar">{hidden(csrf, adoptar="1")}<button class="secondary">Sumar mis otras publicaciones</button></form></div>
+<p class="muted">Revisión gratis (solo lectura), también automática mientras corre <code>meli serve</code>. Ajuste automático de precios:
+{"activado, solo dentro de tus límites" if auto else "desactivado: todo cambio de precio espera tu aprobación"}.</p>"""
+    props = ""
+    if proposals:
+        items = []
+        for p, item in proposals:
+            outside = "" if p.within_limits else f'<p class="warn">Queda fuera de tus límites: para aplicarla escribí <code>aplicar</code>.</p>'
+            confirm = ('<input name="confirm" autocomplete="off" placeholder="aplicar" style="max-width:160px">'
+                       if not p.within_limits else '<input type="hidden" name="confirm" value="aplicar">')
+            items.append(f"""<div class="card"><strong class="wrap">{e(item.title)}</strong>
+<div class="price" style="font-size:24px">{e(ars(p.current_price))} → {e(ars(p.proposed_price))}</div>
+<p class="muted">{e(p.reason)} · Límites: {e(ars(item.price_floor) if item.price_floor else "sin mínimo")} a
+{e(ars(item.price_ceiling) if item.price_ceiling else "sin máximo")}</p>{outside}
+<div class="row"><form method="post" action="/monitoreo/propuesta/{p.id}/aplicar" class="row">{hidden(csrf)}{confirm}
+<button>Aplicar en Mercado Libre</button></form>
+<form method="post" action="/monitoreo/propuesta/{p.id}/rechazar">{hidden(csrf)}<button class="secondary">Rechazar</button></form></div></div>""")
+        props = "<h2>Propuestas de precio</h2>" + "".join(items)
+    alert_rows = "".join(
+        f'<li class="{SEVERITY_CLASS.get(a.severity, "")}"><strong>{e(title)}</strong>: {e(a.message)} '
+        f'<span class="muted">{e(a.created_at.strftime("%d/%m %H:%M"))}</span></li>' for a, title in alerts)
+    alert_box = (f"""<div class="card"><h2>Alertas nuevas</h2><ul>{alert_rows}</ul>
+<form method="post" action="/monitoreo/visto">{hidden(csrf)}<button class="secondary">Marcar como vistas</button></form></div>"""
+                 if alerts else "")
+    cards = []
+    for r in rows:
+        it, snap = r["item"], r["snap"]
+        if snap is None:
+            stats = '<p class="muted">Sin revisar todavía.</p>'
+        else:
+            state = "" if snap.status == "active" else chip(snap.status, "bad")
+            ref = (f'<div class="muted">Referencia ML: {e(ars(snap.reference_price))}</div>' if snap.reference_price else "")
+            ptw = (f'<div class="muted">Precio para ganar: {e(ars(snap.price_to_win))}</div>' if snap.price_to_win else "")
+            promo = '<div class="warn">Con promoción activa</div>' if snap.regular_price else ""
+            auto_ml = '<div class="warn">Con automatización de precios de ML</div>' if snap.automation else ""
+            questions = (f'<p><a href="/monitoreo/{e(it.item_id)}/preguntas">{snap.unanswered_questions} pregunta(s) sin responder →</a></p>'
+                         if snap.unanswered_questions else "")
+            stats = f"""<div class="price" style="font-size:26px">{e(ars(snap.price) if snap.price else "-")}</div>{state}{ref}{ptw}{promo}{auto_ml}
+<div>{chip(f"stock {snap.available_quantity or 0}")}{chip(f"vendidos {snap.sold_quantity or 0}")}
+{chip(f"visitas 30 días {snap.visits_30d if snap.visits_30d is not None else '-'}")}
+{chip(f"calidad {snap.quality_score} {snap.quality_level or ''}" if snap.quality_score is not None else "calidad -")}</div>{questions}"""
+        link = f'<a href="{e(it.permalink)}" target="_blank" rel="noreferrer noopener">ver en Mercado Libre</a>' if it.permalink else ""
+        origin = "publicada por el sistema" if it.listing_id else "creada a mano (adoptada)"
+        cards.append(f"""<div class="card"><strong class="wrap">{e(it.title)}</strong>
+<div class="muted">{e(it.item_id)} · {origin} · {link}</div>{stats}
+<details><summary>Límites de precio y stock</summary>
+<form method="post" action="/monitoreo/{e(it.item_id)}/limites" class="row">{hidden(csrf)}
+<input name="minimo" inputmode="numeric" value="{round(it.price_floor) if it.price_floor else ''}" placeholder="mínimo" class="grow">
+<input name="maximo" inputmode="numeric" value="{round(it.price_ceiling) if it.price_ceiling else ''}" placeholder="máximo" class="grow">
+<button class="secondary">Guardar límites</button></form>
+<form method="post" action="/monitoreo/{e(it.item_id)}/stock" class="row">{hidden(csrf)}
+<input name="cantidad" inputmode="numeric" placeholder="unidades a sumar" class="grow">
+<input name="confirm" placeholder="escribí sumar" autocomplete="off" class="grow"><button class="secondary">Sumar stock</button></form>
+</details></div>""")
+    body = "".join(cards) or '<div class="card">No hay publicaciones en el monitoreo todavía.</div>'
+    return head + alert_box + props + '<h2>Publicaciones</h2><div class="grid cards">' + body + "</div>"
+
+
+def questions_page(title: str, item_id: str, questions: list[dict], csrf: str) -> str:
+    items = "".join(f"""<div class="card"><p><strong>Pregunta:</strong> {e(q.get("text"))}</p>
+<form method="post" action="/monitoreo/preguntas/{int(q["id"])}/responder">{hidden(csrf, item=item_id)}
+<textarea name="text" style="min-height:90px" maxlength="2000" required></textarea><p><button>Responder</button></p></form></div>"""
+                    for q in questions)
+    return f'<h1 class="wrap">Preguntas · {e(title)}</h1>' + (items or '<div class="card">No hay preguntas sin responder.</div>')

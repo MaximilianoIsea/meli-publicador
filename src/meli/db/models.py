@@ -411,3 +411,88 @@ class WebSetting(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
+
+
+# --- Fase 6: monitoreo ---------------------------------------------------------
+class MonitoredItem(Base):
+    """Publicación que se monitorea: las creadas por el sistema y las que ya tenías en la cuenta (adoptadas)."""
+
+    __tablename__ = "monitored_items"
+
+    item_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    listing_id: Mapped[int | None] = mapped_column(ForeignKey("listings.id"), nullable=True)  # None = adoptada
+    title: Mapped[str] = mapped_column(String(255), default="")
+    permalink: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)  # se deja de monitorear al cerrarse
+    # Límites de precio: nada (ni el ajuste automático) los cruza sin tu aprobación
+    price_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_ceiling: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quality_estimate: Mapped[int | None] = mapped_column(Integer, nullable=True)  # estimación de la Fase 5
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ItemSnapshot(Base):
+    """Foto del estado de una publicación en cada revisión (serie de tiempo)."""
+
+    __tablename__ = "item_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[str] = mapped_column(ForeignKey("monitored_items.item_id"), index=True)
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    status: Mapped[str] = mapped_column(String(32))
+    sub_status: Mapped[list[str]] = mapped_column(JSON, default=list)
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)  # precio de venta (/sale_price)
+    regular_price: Mapped[float | None] = mapped_column(Float, nullable=True)  # con promoción: el precio tachado
+    available_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sold_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    visits_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    visits_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quality_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quality_level: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    reference_price: Mapped[float | None] = mapped_column(Float, nullable=True)  # referencia de precios de ML
+    reference_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    price_to_win: Mapped[float | None] = mapped_column(Float, nullable=True)  # competencia en catálogo
+    automation: Mapped[bool] = mapped_column(default=False)  # automatización de precios de ML activa
+    unanswered_questions: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class MonitorAlert(Base):
+    __tablename__ = "monitor_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[str] = mapped_column(ForeignKey("monitored_items.item_id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))  # estado / sin_stock / venta / pregunta / mercado / calidad / visitas
+    severity: Mapped[str] = mapped_column(String(16))  # urgente / aviso / info
+    message: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    seen: Mapped[bool] = mapped_column(default=False)
+
+
+class ProposalStatus:
+    PENDING = "pendiente"
+    APPLIED = "aplicada"
+    REJECTED = "rechazada"
+    EXPIRED = "vencida"  # la reemplazó otra más nueva o cambió el precio
+    ERROR = "error"
+
+
+class PriceProposal(Base):
+    """Cambio de precio propuesto por el monitor. Se aplica con tu aprobación (o solo, dentro de límites,
+    si PRICE_AUTO_UPDATE=true)."""
+
+    __tablename__ = "price_proposals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[str] = mapped_column(ForeignKey("monitored_items.item_id"), index=True)
+    current_price: Mapped[float] = mapped_column(Float)
+    proposed_price: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(64))
+    within_limits: Mapped[bool] = mapped_column(default=True)
+    status: Mapped[str] = mapped_column(String(16), default=ProposalStatus.PENDING, index=True)
+    decided_by: Mapped[str | None] = mapped_column(String(16), nullable=True)  # terminal / web / automatico
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

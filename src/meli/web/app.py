@@ -31,7 +31,21 @@ from sqlalchemy import select
 
 from meli.catalog.client import CatalogClient
 from meli.config import get_settings
-from meli.db.models import CatalogIdentification, Job, Listing, ListingStatus, PriceRecommendation, Product, ProductStatus
+from meli.db.models import (
+    CatalogIdentification,
+    ItemSnapshot,
+    Job,
+    Listing,
+    ListingStatus,
+    MonitorAlert,
+    MonitoredItem,
+    PriceProposal,
+    PriceRecommendation,
+    Product,
+    ProductStatus,
+    ProposalStatus,
+)
+from meli.monitor.service import MonitorError
 from meli.errors import MeliAPIError, MeliError
 from meli.ingest.images import MELI_MAX_BYTES
 from meli.ingest.naming import slugify
@@ -61,7 +75,7 @@ _TEXT_USAGE = Usage(input_tokens=2500, output_tokens=800)
 
 def create_app(services: Services | None = None, login_secret: str | None = None,
                listing_factory=None, workflow_factory=None, fee_factory=None, catalog_factory=None,
-               queue_factory=None, start_worker: bool | None = None) -> FastAPI:
+               queue_factory=None, monitor_factory=None, start_worker: bool | None = None) -> FastAPI:
     secret = login_secret or os.environ.get(LOGIN_SECRET_ENV) or secrets.token_urlsafe(24)
 
     @asynccontextmanager
@@ -111,6 +125,16 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             }
         return state.tools
 
+    def monitor_of(request: Request):
+        state = request.app.state
+        if not hasattr(state, "monitor"):  # se arma al usarlo: el panel funciona aunque falte la cuenta de ML
+            if monitor_factory:
+                state.monitor = monitor_factory(state.services)
+            else:
+                from meli.services import build_monitor
+                state.monitor = build_monitor(state.services)
+        return state.monitor
+
     def auth(request: Request) -> PanelAuth:
         return request.app.state.auth
 
@@ -152,7 +176,7 @@ def create_app(services: Services | None = None, login_secret: str | None = None
                     HTMLResponse("Sesión vencida: volvé a entrar.", status_code=403)
             try:
                 response = await call_next(request)
-            except (ListingError, MeliError, RuntimeError) as exc:
+            except (ListingError, MeliError, MonitorError, RuntimeError) as exc:
                 response = render("Error", f'<h1>No se pudo</h1><div class="card bad">{escape(str(exc))}</div>', 400)
         response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -635,6 +659,98 @@ def create_app(services: Services | None = None, login_secret: str | None = None
         if not digits:
             return HTMLResponse(pages.fee_rows([]))
         return HTMLResponse(pages.fee_rows(fee_quotes(request, listing_id, float(digits))))
+
+    # --- Fase 6: monitoreo -------------------------------------------------------
+    @app.get("/monitoreo", response_class=HTMLResponse)
+    def panel_monitor(request: Request):
+        with svc(request).sessions() as session:
+            items = session.scalars(select(MonitoredItem).order_by(MonitoredItem.active.desc(), MonitoredItem.title)).all()
+            rows = [{"item": it, "snap": session.scalars(select(ItemSnapshot).where(ItemSnapshot.item_id == it.item_id)
+                                                         .order_by(ItemSnapshot.id.desc())).first()} for it in items]
+            titles = {it.item_id: it.title for it in items}
+            alerts = [(a, titles.get(a.item_id, a.item_id)) for a in session.scalars(
+                select(MonitorAlert).where(MonitorAlert.seen.is_(False)).order_by(MonitorAlert.id.desc()))]
+            proposals = [(p, session.get(MonitoredItem, p.item_id)) for p in session.scalars(
+                select(PriceProposal).where(PriceProposal.status == ProposalStatus.PENDING).order_by(PriceProposal.id))]
+            return render("Monitoreo", pages.monitor_page(rows, alerts, proposals, csrf(request),
+                                                          bool(getattr(svc(request).settings, "price_auto_update", False))))
+
+    @app.post("/monitoreo/revisar")
+    async def panel_monitor_check(request: Request):
+        data = await form(request)
+        tools(request)["queue"].enqueue("monitorear", None, {"adoptar": True} if first(data, "adoptar") == "1" else {})
+        return RedirectResponse("/tareas", status_code=303)
+
+    @app.post("/monitoreo/visto")
+    async def panel_monitor_seen(request: Request):
+        await form(request)
+        with svc(request).sessions.begin() as session:
+            for a in session.scalars(select(MonitorAlert).where(MonitorAlert.seen.is_(False))):
+                a.seen = True
+        return RedirectResponse("/monitoreo", status_code=303)
+
+    @app.post("/monitoreo/propuesta/{proposal_id}/aplicar", response_class=HTMLResponse)
+    async def panel_proposal_apply(request: Request, proposal_id: int):
+        data = await form(request)
+        if first(data, "confirm").lower() != "aplicar":
+            return render("Precio", '<div class="card warn">Para aplicar un precio fuera de tus límites hay que escribir '
+                                    '<code>aplicar</code>.</div><p><a href="/monitoreo">Volver</a></p>', 400)
+        try:
+            price = monitor_of(request).apply(proposal_id, origin="web")
+        except MonitorError as exc:
+            return render("Precio", f'<div class="card bad">{escape(str(exc))}</div><p><a href="/monitoreo">Volver</a></p>', 400)
+        return render("Precio", f'<h1 class="ok">Precio cambiado a {escape(ars(price))}</h1><p><a href="/monitoreo">Volver</a></p>')
+
+    @app.post("/monitoreo/propuesta/{proposal_id}/rechazar")
+    async def panel_proposal_reject(request: Request, proposal_id: int):
+        await form(request)
+        monitor_of(request).reject(proposal_id, origin="web")
+        return RedirectResponse("/monitoreo", status_code=303)
+
+    def money(text: str) -> float | None:
+        digits = "".join(ch for ch in text if ch.isdigit())
+        return float(digits) if digits else None
+
+    @app.post("/monitoreo/{item_id}/limites", response_class=HTMLResponse)
+    async def panel_limits(request: Request, item_id: str):
+        data = await form(request)
+        try:
+            monitor_of(request).set_limits(item_id, money(first(data, "minimo")), money(first(data, "maximo")))
+        except MonitorError as exc:
+            return render("Límites", f'<div class="card bad">{escape(str(exc))}</div><p><a href="/monitoreo">Volver</a></p>', 400)
+        return RedirectResponse("/monitoreo", status_code=303)
+
+    @app.post("/monitoreo/{item_id}/stock", response_class=HTMLResponse)
+    async def panel_stock(request: Request, item_id: str):
+        data = await form(request)
+        quantity = int(money(first(data, "cantidad")) or 0)
+        if first(data, "confirm").lower() != "sumar":
+            return render("Stock", '<div class="card warn">Para sumar stock escribí <code>sumar</code>.</div>'
+                                   '<p><a href="/monitoreo">Volver</a></p>', 400)
+        try:
+            total = monitor_of(request).add_stock(item_id, quantity)
+        except MonitorError as exc:
+            return render("Stock", f'<div class="card bad">{escape(str(exc))}</div><p><a href="/monitoreo">Volver</a></p>', 400)
+        return render("Stock", f'<h1 class="ok">Stock actualizado: {total}</h1><p><a href="/monitoreo">Volver</a></p>')
+
+    @app.get("/monitoreo/{item_id}/preguntas", response_class=HTMLResponse)
+    def panel_questions(request: Request, item_id: str):
+        with svc(request).sessions() as session:
+            item = session.get(MonitoredItem, item_id)
+            if item is None:
+                raise HTTPException(404)
+            title = item.title
+        questions = monitor_of(request).questions(item_id)
+        return render("Preguntas", pages.questions_page(title, item_id, questions, csrf(request)))
+
+    @app.post("/monitoreo/preguntas/{question_id}/responder", response_class=HTMLResponse)
+    async def panel_answer(request: Request, question_id: int):
+        data = await form(request)
+        try:
+            monitor_of(request).answer(question_id, first(data, "text"))
+        except MonitorError as exc:
+            return render("Pregunta", f'<div class="card bad">{escape(str(exc))}</div>', 400)
+        return RedirectResponse(f"/monitoreo/{first(data, 'item')}/preguntas", status_code=303)
 
     return app
 

@@ -28,6 +28,7 @@ KIND_LABELS = {
     "investigar": "Investigar precio",
     "preparar": "Preparar publicación",
     "drive": "Bajar fotos de Google Drive",
+    "monitorear": "Revisar publicaciones",
 }
 
 
@@ -38,6 +39,7 @@ class JobQueue:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._schedules: dict[str, int] = {}  # tarea gratis -> cada cuántos minutos se encola sola
 
     def enqueue(self, kind: str, product_id: int | None = None, params: dict | None = None,
                 estimate_usd: float = 0.0) -> int:
@@ -89,6 +91,25 @@ class JobQueue:
             job.status, job.error, job.result, job.finished_at = status, error, lines, utcnow()
         return job_id
 
+    def schedule(self, kind: str, every_minutes: int) -> None:
+        """Solo para tareas gratis (por ejemplo, el monitoreo): las pagas siempre las lanza el vendedor."""
+        if every_minutes > 0:
+            self._schedules[kind] = every_minutes
+
+    def enqueue_due(self) -> list[int]:
+        """Encola las tareas programadas cuya última corrida es más vieja que su intervalo."""
+        from datetime import timedelta
+
+        from meli.db.session import as_utc
+
+        ids = []
+        for kind, minutes in self._schedules.items():
+            with self._sessions() as session:
+                last = session.scalars(select(Job).where(Job.kind == kind).order_by(Job.id.desc())).first()
+            if last is None or utcnow() - as_utc(last.created_at) >= timedelta(minutes=minutes):
+                ids.append(self.enqueue(kind))
+        return ids
+
     # --- hilo dentro de meli serve -------------------------------------------
     def start(self) -> None:
         self.recover()
@@ -103,6 +124,7 @@ class JobQueue:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            self.enqueue_due()
             if self.run_next() is None:
                 self._wake.wait(timeout=2)
                 self._wake.clear()

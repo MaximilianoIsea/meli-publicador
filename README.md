@@ -25,7 +25,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 6. Publicación por API | ✅ |
 | Panel web completo (plan de la UI) | ✅ |
 | 7. Detección automática de carpetas nuevas | pendiente |
-| 8-9. Monitoreo y actualización | pendiente |
+| 8-9. Monitoreo y actualización de precios (la "Fase 6" del plan de trabajo) | ✅ |
 | 10. Dashboard | pendiente |
 
 ## Inicio rápido
@@ -319,6 +319,27 @@ Para usarlo desde el celular fuera de tu casa, exponé el puerto con un túnel H
   está analizado, escribí los números en la pregunta del código de barras.
 - `./meli costs` y la página Costos muestran lo gastado hoy, en el mes y en total.
 
+### Monitoreo de publicaciones
+
+Una vez publicado, el sistema sigue cada publicación sin gastar IA (solo lee la API de Mercado
+Libre): estado, precio, referencia del mercado, visitas, ventas, stock, preguntas y calidad.
+
+- `./meli monitor` revisa ahora y muestra la tabla, las alertas nuevas y las propuestas.
+  Mientras corre `meli serve`, revisa solo cada hora (`MONITOR_INTERVAL_MINUTES`).
+- `./meli monitor adoptar` suma las publicaciones que ya tenías, creadas a mano.
+- **Alertas:** pausada o en revisión, sin stock, ventas, preguntas sin responder, baja de
+  calidad, sin visitas y **mercado alejado más del 10%** de tu precio.
+- **Precios:** cuando el mercado se mueve, el monitor propone un precio. **Nunca lo cambia
+  solo** (`PRICE_AUTO_UPDATE=false`): lo aplicás con `./meli monitor precios` o desde la página
+  Monitoreo.
+  - **Límites de precio:** cada publicación los tiene; por defecto, ±15% del precio inicial y
+    nunca por debajo de tu costo. Se cambian con `./meli monitor limites`. Para aplicar algo fuera
+    de esos límites hay que escribir `aplicar`.
+  - **Si cambiaste el precio en Mercado Libre,** la propuesta vence en lugar de pisarlo.
+  - **Con la automatización de precios de Mercado Libre activa,** no se toca.
+- **Stock y preguntas:** `./meli monitor stock <publicación> <cantidad>` suma unidades y
+  `./meli monitor preguntas` te deja responder; las dos cosas también se hacen desde la web.
+
 ### Fotos desde Google Drive
 
 1. `./meli drive connect`: te guía para crear el cliente OAuth de Google (tipo "App de
@@ -375,6 +396,8 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli revisar --lote` | Aprueba juntas las publicaciones sin pendientes ni avisos |
 | `meli serve` | Panel web con todas las funciones (también desde el celular) y login desde el navegador. Imprime un link secreto; el callback nunca reemplaza una cuenta ya vinculada |
 | `meli web pin` / `meli web revocar` | PIN para entrar al panel desde el celular / cerrar todas las sesiones |
+| `meli monitor` | Revisa las publicaciones ahora (gratis): alertas y propuestas de precio |
+| `meli monitor adoptar` / `precios` / `limites` / `stock` / `preguntas` / `visto` | Sumar las que ya tenías, aprobar precios, límites, sumar stock, responder, marcar alertas vistas |
 | `meli drive connect` / `sync` / `status` / `disconnect` | Fotos desde una carpeta de Google Drive (solo lectura) |
 | `meli process --drive` | Baja lo nuevo de Drive y procesa todo |
 | `meli auth login` | Vincula la cuenta (flujo manual: pegás la URL de redirección) |
