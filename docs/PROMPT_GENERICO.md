@@ -391,6 +391,19 @@ Reglas de la descripción (description):
   - factor de importación configurable;
   - pregunta del número de colección para coleccionables.
 
+### Panel web completo (plan de la UI)
+
+- **Todas las funciones desde la web:** tarjetas de productos con portada y próximo paso,
+  preguntas como formulario, acciones pagas con confirmación de costo, tareas en una cola (un
+  worker dentro de `serve`, sin relanzar lo interrumpido), costos, subida de fotos desde la cámara
+  y Drive.
+- **Tope diario de gasto** (`AI_DAILY_BUDGET_USD`) en la web y en la terminal.
+- **Código de barras leído localmente** (zxing-cpp, dígito verificador): coincidencia exacta con el
+  catálogo; con precio ganador no se paga la búsqueda web.
+- **Acceso:** PIN más sesión de 30 días revocable, CSP sin scripts en línea (htmx local) y
+  estética inspirada en Mercado Libre sin su logo ni su nombre.
+- **Pruebas:** recorrido en navegador con Playwright en tamaño celular, en el CI solo en `main`.
+
 ### Agentes pendientes
 
 - **Monitor:** propone ajustes dentro de límites y combina las referencias de precios de ML con

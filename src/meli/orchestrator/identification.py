@@ -22,7 +22,7 @@ from meli.catalog.requirements import build_requirements
 from meli.db.models import CatalogIdentification, Product, ProductStatus, VisionAnalysis
 from meli.db.session import as_utc
 from meli.errors import MeliAPIError
-from meli.orchestrator.questions import normalize_key, with_declared
+from meli.orchestrator.questions import local_barcode, normalize_key, with_declared
 from meli.orchestrator.related import find_related, related_review_reasons
 
 log = logging.getLogger(__name__)
@@ -110,7 +110,7 @@ class ProductIdentifier:
             notes_hash = product.notes_hash
             declared = (product.seller_notes or {}).get("extra") or {}
             # Marca y número de colección declarados (preguntas) se usan para buscar en el catálogo
-            result = with_declared(result, product.seller_notes or {})
+            result = with_declared(result, product.seller_notes or {}, local_barcode(product))
 
         try:
             data = self._lookup(result, condition, declared)

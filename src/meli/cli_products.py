@@ -149,7 +149,21 @@ def _run_organize(settings: Settings, source: Path | None, yes: bool) -> None:
     typer.secho(f"Listo: {len(moves)} foto(s) movidas. Historial en {settings.products_dir}/_historial_organizar.txt", fg="green")
 
 
-def _run_analyze(settings: Settings, ids: list[int] | None, retry_errors: bool) -> None:
+def budget_ok(settings: Settings, sessions, estimate: float, yes: bool) -> bool:
+    """Tope diario de IA: superarlo pide confirmación extra; con --si no se supera solo."""
+    from meli.orchestrator.spending import check_budget
+
+    check = check_budget(sessions, settings.ai_daily_budget_usd, estimate)
+    if not check.over:
+        return True
+    typer.secho(f"Tope diario de IA: {check.message()}", fg="yellow")
+    if yes:
+        typer.secho("Con --si no se supera el tope: corrélo sin --si para confirmarlo, o subí AI_DAILY_BUDGET_USD.", fg="yellow")
+        return False
+    return confirm("¿Superar el tope de hoy igual?", default=False)
+
+
+def _run_analyze(settings: Settings, ids: list[int] | None, retry_errors: bool, yes: bool = False) -> None:
     engine, sessions = build_database(settings)
     try:
         if not has_anthropic_credentials(settings):
@@ -160,6 +174,11 @@ def _run_analyze(settings: Settings, ids: list[int] | None, retry_errors: bool) 
         targets = ids or analyzer.pending_ids(retry_errors=retry_errors)
         if not targets:
             typer.echo("No hay productos pendientes de análisis.")
+            return
+        from meli.orchestrator.spending import average_vision_cost
+
+        if not budget_ok(settings, sessions, len(targets) * average_vision_cost(sessions), yes):
+            typer.echo("No se analizó nada.")
             return
         typer.echo(f"Analizando {len(targets)} producto(s) con {settings.vision_model}...")
         for product_id in targets:
@@ -262,6 +281,9 @@ def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False, fre
             )
             if not yes and not confirm("¿Seguimos?", default=True):
                 typer.echo("No se investigó nada. Cuando quieras: ./meli price")
+                return
+            if not budget_ok(settings, pricer._sessions, estimate, yes):
+                typer.echo("No se investigó nada.")
                 return
         typer.echo(f"Calculando precios de {len(targets)} producto(s) (búsqueda web + Mercado Libre)...")
         try:
@@ -450,6 +472,15 @@ def register(app: typer.Typer) -> None:
         if reused:
             typer.echo(f"Precios con investigación reutilizada: {reused} (sin costo de IA)")
         typer.secho(f"Total estimado:                         US$ {vision + research:6.2f}", bold=True)
+        from meli.orchestrator.spending import spent, today_start
+
+        engine, sessions = build_database(settings)
+        try:
+            today = spent(sessions, today_start())
+        finally:
+            engine.dispose()
+        budget = f" de un tope de US$ {settings.ai_daily_budget_usd:.2f}" if settings.ai_daily_budget_usd > 0 else ""
+        typer.echo(f"Hoy: US$ {today.total:.2f}{budget} (incluye la redacción de publicaciones).")
         typer.echo("Estimación con precios de lista; la factura real está en console.anthropic.com.")
 
     @app.command()
@@ -589,7 +620,7 @@ def _run_pipeline(settings: Settings, retry_errors: bool, yes: bool) -> None:
     preguntas → precio (IA, solo si no falta información que lo bloquee)."""
     _run_scan(settings)
     typer.echo()
-    _run_analyze(settings, None, retry_errors)
+    _run_analyze(settings, None, retry_errors, yes)
     typer.echo()
     _run_refresh(settings)
     _run_identify(settings, None)

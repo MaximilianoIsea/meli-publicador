@@ -52,3 +52,24 @@ jobs:
         run: pip install -e '.[dev]'
       - name: Suite completa
         run: pytest -p no:warnings
+
+  e2e:
+    # Recorrido en un navegador real, en tamaño celular. Solo en main, para no hacer lento cada push.
+    name: Navegador (Playwright)
+    if: github.ref == 'refs/heads/main'
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Instalar
+        run: |
+          pip install -e '.[dev,e2e]'
+          python -m playwright install --with-deps chromium
+      - name: Recorrido en el navegador
+        run: E2E=1 pytest -m e2e -p no:warnings

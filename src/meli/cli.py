@@ -9,6 +9,7 @@ import typer
 
 from meli import cli_listing, cli_products
 from meli.cli_drive import drive_app
+from meli.cli_web import web_app
 from meli.config import get_settings
 from meli.errors import MeliAPIError, MeliError
 from meli.logging_setup import setup_logging
@@ -26,6 +27,7 @@ app = typer.Typer(help="Publicador automatizado para Mercado Libre Argentina.", 
 auth_app = typer.Typer(help="Vinculación OAuth con Mercado Libre.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 app.add_typer(drive_app, name="drive")
+app.add_typer(web_app, name="web")
 cli_products.register(app)
 cli_listing.register(app)
 
@@ -237,7 +239,8 @@ def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
 
     secret = secrets.token_urlsafe(24)
     os.environ[LOGIN_SECRET_ENV] = secret  # la app lo lee al crearse, en este mismo proceso
-    typer.echo(f"Panel de publicaciones: http://{host}:{port}/?k={secret}")
+    typer.echo(f"Panel: http://{host}:{port}/?k={secret}")
+    typer.echo("Desde el celular (sin el link): entrá a /entrar con tu PIN (./meli web pin). Las tareas largas corren acá.")
     typer.echo(f"Para vincular la cuenta desde el navegador abrí: http://{host}:{port}/auth/login?k={secret}")
     typer.echo("(el link es secreto y cambia cada vez que corrés `meli serve`)")
     # factory=True: la app se crea después de fijar el secreto (si no, el link impreso no coincide)

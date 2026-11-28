@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     pricing_shipping_cost_estimate: float = 0.0  # ARS a cargo del vendedor, si se conoce
     pricing_strategy: str = "equilibrado"  # rapido / equilibrado / maximo
     pricing_import_factor: float = 1.0  # ajuste de referencias solo del exterior; 1.0 = sin ajuste
+    research_skip_with_buy_box: bool = True  # coincidencia exacta + precio ganador de ML: sin búsqueda web
     research_local_retry: bool = True  # sin precios de Argentina: una vuelta corta solo con tiendas locales
 
     # Fase 5: fotos desde Google Drive (opcional)
@@ -77,6 +78,7 @@ class Settings(BaseSettings):
     listing_warranty_time: str = ""  # ej. "30 días"; obligatorio (90 días o más) para reacondicionados
     listing_local_pick_up: bool = False
     listing_sku_prefix: str = "MELIPUB"  # SKU = prefijo-número de producto: evita publicar dos veces
+    ai_daily_budget_usd: float = 3.0  # tope diario de gasto de IA; superarlo pide confirmación extra (0 = sin tope)
     auto_publish: bool = False
     price_auto_update: bool = False
     log_level: str = "INFO"

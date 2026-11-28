@@ -1,74 +1,173 @@
-"""App web: login OAuth (Fase 1) y panel de publicaciones (Fase 5), también desde el celular.
+"""App web: login OAuth (Fase 1) y panel (Fase 5 + plan de la UI): todas las funciones desde el navegador.
 
 Seguridad: el redirect URI tiene que ser una URL pública, así que el servidor suele quedar
 expuesto (por ejemplo, con un túnel). Por eso:
-- iniciar el login, ver el estado y entrar al panel requiere el link secreto que imprime
-  `meli serve`; el panel deja una cookie HttpOnly y SameSite=Strict derivada del secreto;
-- cada formulario lleva un token anti-CSRF; publicar exige escribir "publicar", como en la terminal;
-- las fotos solo se sirven si figuran en la base para ese producto (sin rutas armadas por el usuario);
-- el callback nunca reemplaza una cuenta ya vinculada por otra (eso solo se hace desde el CLI).
+- al panel se entra con el link secreto que imprime `meli serve` o con el PIN (`./meli web pin`);
+  la sesión dura 30 días, la base guarda solo el hash del token y `./meli web revocar` las cierra;
+- cookie HttpOnly y SameSite=Strict, token anti-CSRF por sesión en cada formulario y límite de
+  intentos del PIN;
+- Content-Security-Policy sin scripts en línea (solo htmx servido localmente);
+- todo lo pago pasa por una confirmación con su costo y el tope diario (AI_DAILY_BUDGET_USD);
+- publicar exige escribir "publicar", como en la terminal;
+- las fotos solo se sirven si figuran en la base; las subidas se validan (tipo, tamaño) y nunca
+  usan el nombre del archivo subido como ruta;
+- el callback de OAuth nunca reemplaza una cuenta ya vinculada (eso solo se hace desde el CLI).
 """
 
-import hashlib
-import hmac
+import io
 import os
 import secrets
 from contextlib import asynccontextmanager
+from datetime import datetime
 from html import escape
+from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 
 from meli.catalog.client import CatalogClient
 from meli.config import get_settings
-from meli.db.models import Listing, ListingStatus, PriceRecommendation, Product
+from meli.db.models import CatalogIdentification, Job, Listing, ListingStatus, PriceRecommendation, Product, ProductStatus
 from meli.errors import MeliAPIError, MeliError
+from meli.ingest.images import MELI_MAX_BYTES
+from meli.ingest.naming import slugify
+from meli.ingest.notes import update_notes_file
 from meli.logging_setup import setup_logging
+from meli.orchestrator.jobs import KIND_LABELS
 from meli.orchestrator.listing import LISTING_TYPES, ListingError
+from meli.orchestrator.questions import BLOCKS, QuestionPlanner
+from meli.orchestrator.spending import average_vision_cost, check_budget, spent, today_start
 from meli.orchestrator.workflow import CONDITION_WORDS
+from meli.pricing.api_costs import Usage
 from meli.pricing.engine import ars
 from meli.services import Services, build_fee_calculator, build_listing_service, build_services, build_workflow
 from meli.web import pages
-
-COOKIE = "meli_panel"
-CONFIRM_WORD = "publicar"
-
+from meli.web.auth import SESSION_DAYS, PanelAuth, csrf_for
 
 LOGIN_SECRET_ENV = "MELI_WEB_LOGIN_SECRET"
+COOKIE = "meli_panel"
+CONFIRM_WORD = "publicar"
+MAX_UPLOAD_FILES = 12
+STATIC = Path(__file__).parent / "static"
+CSP = ("default-src 'self'; img-src 'self' data: https://*.mlstatic.com; style-src 'self' 'unsafe-inline'; "
+       "script-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+_PUBLIC = ("/auth/", "/health", "/static/", "/entrar")
+_TEXT_USAGE = Usage(input_tokens=2500, output_tokens=800)
 
 
 def create_app(services: Services | None = None, login_secret: str | None = None,
-               listing_factory=None, workflow_factory=None, fee_factory=None, catalog_factory=None) -> FastAPI:
+               listing_factory=None, workflow_factory=None, fee_factory=None, catalog_factory=None,
+               queue_factory=None, start_worker: bool | None = None) -> FastAPI:
     secret = login_secret or os.environ.get(LOGIN_SECRET_ENV) or secrets.token_urlsafe(24)
-    session_token = hmac.new(secret.encode(), b"panel-session", hashlib.sha256).hexdigest()
-    csrf_token = hmac.new(secret.encode(), b"panel-csrf", hashlib.sha256).hexdigest()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if services is None:
+        owned = services is None
+        if owned:
             settings = get_settings()
             setup_logging(settings.log_level)
             app.state.services = build_services(settings)
         else:
             app.state.services = services
+        app.state.auth = PanelAuth(app.state.services.sessions)
+        worker = start_worker if start_worker is not None else owned
+        if worker:
+            tools(app)["queue"].start()
         yield
-        if services is None:
+        if worker and "queue" in getattr(app.state, "tools", {}):
+            app.state.tools["queue"].stop()
+        if owned:
             app.state.services.close()
 
-    app = FastAPI(title="Meli Publicador", lifespan=lifespan)
+    app = FastAPI(title="Publicador", lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
-    def svc(request: Request) -> Services:
-        return request.app.state.services
+    def svc(request_or_app) -> Services:
+        state = request_or_app.app.state if isinstance(request_or_app, Request) else request_or_app.state
+        return state.services
+
+    def tools(request_or_app) -> dict:
+        state = request_or_app.app.state if isinstance(request_or_app, Request) else request_or_app.state
+        if not hasattr(state, "tools"):
+            services_ = state.services
+            listings = (listing_factory or build_listing_service)(services_)
+            listings.origin = "web"
+            workflow = (workflow_factory or build_workflow)(services_)
+            if hasattr(workflow, "_listings"):
+                workflow._listings.origin = "web"
+            if queue_factory:
+                queue = queue_factory(services_, workflow)
+            else:
+                from meli.services import build_job_queue
+                queue = build_job_queue(services_, workflow)
+            state.tools = {
+                "listings": listings, "workflow": workflow, "queue": queue,
+                "fees": (fee_factory or build_fee_calculator)(services_),
+                "catalog": (catalog_factory or (lambda s: CatalogClient(s.meli, s.settings.meli_site_id)))(services_),
+            }
+        return state.tools
+
+    def auth(request: Request) -> PanelAuth:
+        return request.app.state.auth
+
+    def session_token(request: Request) -> str:
+        return request.cookies.get(COOKIE, "")
+
+    def csrf(request: Request) -> str:
+        return csrf_for(session_token(request))
+
+    async def form(request: Request) -> dict[str, list[str]]:
+        data = parse_qs((await request.body()).decode(), keep_blank_values=True)
+        if not secrets.compare_digest((data.get("csrf") or [""])[0], csrf(request)):
+            raise HTTPException(403, "El formulario venció: recargá la página.")
+        return data
+
+    def first(data: dict, key: str) -> str:
+        return (data.get(key) or [""])[0].strip()
+
+    def render(title: str, body: str, status: int = 200, flash: str = "") -> HTMLResponse:
+        return HTMLResponse(pages.layout(title, body, flash), status_code=status)
+
+    def with_session(response, token: str, request: Request):
+        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=request.url.scheme == "https",
+                            max_age=SESSION_DAYS * 24 * 3600)
+        return response
+
+    @app.middleware("http")
+    async def panel_auth(request: Request, call_next):
+        path = request.url.path
+        if path.startswith(_PUBLIC):
+            response = await call_next(request)
+        else:
+            k = request.query_params.get("k")
+            if k is not None and secrets.compare_digest(k, secret):
+                token = auth(request).open_session("link", request.headers.get("user-agent", ""))
+                return with_session(RedirectResponse(path, status_code=303), token, request)
+            if not auth(request).valid(session_token(request)):
+                return RedirectResponse("/entrar", status_code=303) if request.method == "GET" else \
+                    HTMLResponse("Sesión vencida: volvé a entrar.", status_code=403)
+            try:
+                response = await call_next(request)
+            except (ListingError, MeliError, RuntimeError) as exc:
+                response = render("Error", f'<h1>No se pudo</h1><div class="card bad">{escape(str(exc))}</div>', 400)
+        response.headers.setdefault("Content-Security-Policy", CSP)
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        return response
+
+    # --- Fase 1: OAuth ---------------------------------------------------------
+    @app.get("/health")
+    def health() -> dict:
+        return {"status": "ok"}
 
     def require_secret(k: str | None) -> None:
         if not k or not secrets.compare_digest(k, secret):
             raise HTTPException(403, "Usá el link que imprime `meli serve`.")
-
-    @app.get("/health")
-    def health() -> dict:
-        return {"status": "ok"}
 
     @app.get("/auth/login")
     def login(request: Request, k: str | None = None) -> RedirectResponse:
@@ -94,69 +193,253 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             return {"linked": False}
         return {"linked": True, "user_id": tokens.user_id, "expires_at": tokens.expires_at.isoformat()}
 
-    # --- panel (Fase 5) ------------------------------------------------------
-    def tools(request: Request) -> dict:
-        state = request.app.state
-        if not hasattr(state, "tools"):
-            services_ = svc(request)
-            listings = (listing_factory or build_listing_service)(services_)
-            listings.origin = "web"
-            state.tools = {
-                "listings": listings,
-                "workflow": (workflow_factory or build_workflow)(services_),
-                "fees": (fee_factory or build_fee_calculator)(services_),
-                "catalog": (catalog_factory or (lambda s: CatalogClient(s.meli, s.settings.meli_site_id)))(services_),
-            }
-            state.tools["workflow"]._listings.origin = "web"
-        return state.tools
+    # --- acceso al panel -------------------------------------------------------
+    @app.get("/entrar", response_class=HTMLResponse)
+    def enter_page(request: Request):
+        return HTMLResponse(pages.login(auth(request).has_pin()))
 
-    def authorized(request: Request) -> bool:
-        return secrets.compare_digest(request.cookies.get(COOKIE, ""), session_token)
+    @app.post("/entrar", response_class=HTMLResponse)
+    async def enter(request: Request):
+        data = parse_qs((await request.body()).decode())
+        address = request.client.host if request.client else "?"
+        if auth(request).blocked(address):
+            return HTMLResponse(pages.login(True, "Demasiados intentos: esperá 15 minutos."), status_code=429)
+        if not auth(request).check_pin(first(data, "pin"), address):
+            return HTMLResponse(pages.login(True, "PIN incorrecto."), status_code=403)
+        token = auth(request).open_session("pin", request.headers.get("user-agent", ""))
+        return with_session(RedirectResponse("/", status_code=303), token, request)
 
-    async def form(request: Request) -> dict[str, list[str]]:
-        if not authorized(request):
-            raise HTTPException(403, "Entrá con el link que imprime `meli serve`.")
-        data = parse_qs((await request.body()).decode(), keep_blank_values=True)
-        if not secrets.compare_digest((data.get("csrf") or [""])[0], csrf_token):
-            raise HTTPException(403, "El formulario venció: recargá la página.")
-        return data
+    @app.post("/salir")
+    async def leave(request: Request):
+        await form(request)
+        auth(request).close_session(session_token(request))
+        response = RedirectResponse("/entrar", status_code=303)
+        response.delete_cookie(COOKIE)
+        return response
 
-    def first(data: dict, key: str) -> str:
-        return (data.get(key) or [""])[0].strip()
-
-    def render(title: str, body: str, status: int = 200, flash: str = "") -> HTMLResponse:
-        return HTMLResponse(pages.layout(title, body, flash), status_code=status)
-
-    @app.middleware("http")
-    async def panel_auth(request: Request, call_next):
-        path = request.url.path
-        if path.startswith(("/auth/", "/health")):
-            return await call_next(request)
-        k = request.query_params.get("k")
-        if k is not None and secrets.compare_digest(k, secret):
-            response = RedirectResponse(path, status_code=303)
-            response.set_cookie(COOKIE, session_token, httponly=True, samesite="strict",
-                                secure=request.url.scheme == "https", max_age=12 * 3600)
-            return response
-        if not authorized(request):
-            return HTMLResponse(pages.layout("Acceso", "<h1>Entrá con el link que imprime <code>meli serve</code></h1>"), 403)
-        try:
-            return await call_next(request)
-        except (ListingError, MeliError) as exc:
-            return render("Error", f'<h1>No se pudo</h1><div class="card bad">{escape(str(exc))}</div>', 400)
+    # --- productos -------------------------------------------------------------
+    def current(session, model, product: Product):
+        return session.scalars(select(model).where(model.product_id == product.id, model.fingerprint == product.fingerprint)
+                               .order_by(model.id.desc())).first()
 
     def latest_listing(session, product_id: int) -> Listing | None:
         return session.scalars(select(Listing).where(Listing.product_id == product_id).order_by(Listing.id.desc())).first()
 
+    def next_step(product: Product, rec, listing, questions) -> tuple[str, str, str, bool]:
+        """(qué falta, texto del botón de la tarjeta, acción o link, es la acción principal)."""
+        blocking = questions and any(q.level == BLOCKS for q in questions.questions)
+        if listing and listing.status == ListingStatus.PUBLISHED:
+            return "Publicado en Mercado Libre.", "Ver publicación", f"/publicacion/{listing.id}", False
+        if listing and listing.status == ListingStatus.DRAFT:
+            return ("Borrador con pendientes." if listing.blocking else "Listo para revisar y publicar."), \
+                "Revisar y publicar", f"/publicacion/{listing.id}", True
+        if product.status in (ProductStatus.PENDING_ANALYSIS, ProductStatus.ANALYSIS_ERROR):
+            return "Falta analizar las fotos con IA.", "Analizar fotos", "analizar", True
+        if blocking or product.status == ProductStatus.MISSING_INFO:
+            return "Falta información para calcular el precio.", "Completar datos", "", True
+        if product.status in (ProductStatus.NO_IMAGES, ProductStatus.DUPLICATE, ProductStatus.FOLDER_MISSING):
+            return "Revisá las fotos o la carpeta.", "Ver detalle", "", False
+        if rec is None or rec.recommended_price is None:
+            return "Listo para investigar el precio.", "Investigar precio", "investigar", True
+        return "Tiene precio: falta armar la publicación.", "Preparar publicación", "preparar", True
+
+    def product_questions(session, product: Product):
+        return QuestionPlanner(svc(app).sessions, svc(app).settings.products_dir)._for_product(session, product)
+
     @app.get("/", response_class=HTMLResponse)
     def panel_home(request: Request):
+        settings = svc(request).settings
         with svc(request).sessions() as session:
-            products = session.scalars(select(Product).order_by(Product.id)).all()
-            counts: dict[str, int] = {}
+            products = session.scalars(select(Product).where(Product.status != ProductStatus.DUPLICATE).order_by(Product.id)).all()
+            cards = []
             for p in products:
-                counts[p.status.replace("_", " ")] = counts.get(p.status.replace("_", " "), 0) + 1
-            return render("Productos", pages.home(products, counts))
+                rec = current(session, PriceRecommendation, p)
+                listing = latest_listing(session, p.id)
+                questions = product_questions(session, p)
+                text, cta, target, primary = next_step(p, rec, listing, questions)
+                price = (listing.price if listing and listing.price else None) or (rec.recommended_price if rec else None)
+                cards.append({"product": p, "cover": pages.cover_url(p), "next": text, "cta": cta, "primary": primary,
+                              "price": price, "href": target if target.startswith("/") else f"/producto/{p.id}"})
+        spend_today = spent(svc(request).sessions, today_start()).total
+        cap = f" de US$ {settings.ai_daily_budget_usd:.2f}" if settings.ai_daily_budget_usd > 0 else ""
+        return render("Productos", pages.home(cards, csrf(request), bool(settings.drive_folder_id),
+                                              f"IA hoy: US$ {spend_today:.2f}{cap}"))
 
+    @app.get("/producto/{product_id}", response_class=HTMLResponse)
+    def panel_product(request: Request, product_id: int):
+        with svc(request).sessions() as session:
+            product = session.get(Product, product_id)
+            if product is None:
+                raise HTTPException(404)
+            ident = current(session, CatalogIdentification, product)
+            rec = current(session, PriceRecommendation, product)
+            listing = latest_listing(session, product_id)
+            questions = product_questions(session, product)
+            _, cta, target, primary = next_step(product, rec, listing, questions)
+            actions = []
+            if target:
+                actions.append((cta, target, primary))
+            if rec and rec.recommended_price and target != "investigar":
+                actions.append(("Investigar el precio de nuevo", "investigar_de_nuevo", False))
+            if product.status not in (ProductStatus.PENDING_ANALYSIS,) and target != "analizar":
+                actions.append(("Analizar las fotos de nuevo", "analizar", False))
+            if ident and ident.match_level in ("probable", "ambiguo"):
+                actions.append(("Elegir el producto del catálogo", f"/producto/{product_id}/catalogo", False))
+            product.images  # carga
+            return render(pages.product_name(product),
+                          pages.product_page(product, ident, rec, listing, questions, actions, csrf(request)))
+
+    @app.post("/producto/{product_id}/respuestas", response_class=HTMLResponse)
+    async def panel_answers(request: Request, product_id: int):
+        data = await form(request)
+        values: dict[str, str] = {}
+        for raw_key, raw in data.items():
+            if raw_key.startswith("q:"):
+                key = raw_key[2:]
+                other = first(data, f"o:{key}")
+                value = (other or raw[0]).strip()
+                if value:
+                    values[key] = value
+        if not values:
+            return RedirectResponse(f"/producto/{product_id}", status_code=303)
+        with svc(request).sessions() as session:
+            folder = svc(request).settings.products_dir / session.get(Product, product_id).folder_path
+        update_notes_file(folder, values)
+        return reflow_page(request, product_id)
+
+    def estimate_for(kind: str, product_id: int | None) -> float:
+        workflow = tools(app)["workflow"]
+        sessions = svc(app).sessions
+        if kind == "procesar":
+            from meli.services import build_scanner
+
+            build_scanner(svc(app).settings, sessions).scan()  # gratis: para saber cuántas carpetas hay que analizar
+            with sessions() as session:
+                pending = len(session.scalars(select(Product.id).where(Product.status == ProductStatus.PENDING_ANALYSIS)).all())
+            return pending * average_vision_cost(sessions)
+        if kind == "analizar":
+            return average_vision_cost(sessions)
+        if kind == "investigar":
+            pricer = workflow._pricer
+            if pricer is None:
+                raise RuntimeError("Para investigar precios falta la API key de Anthropic: ./meli setup")
+            return pricer.estimated_research_cost() if pricer.needs_research(product_id) else 0.0
+        if kind == "investigar_de_nuevo":
+            return workflow._pricer.estimated_research_cost()
+        if kind == "preparar":
+            settings = svc(app).settings
+            return _TEXT_USAGE.cost(settings.listing_model or settings.vision_model) \
+                if tools(app)["listings"].needs_texts(product_id) else 0.0
+        return 0.0
+
+    async def launch(request: Request, kind: str, product_id: int | None, back: str, label: str) -> HTMLResponse:
+        data = await form(request)
+        estimate = estimate_for(kind, product_id)
+        settings = svc(request).settings
+        budget = check_budget(svc(request).sessions, settings.ai_daily_budget_usd, estimate)
+        if first(data, "confirm") != "1" or (budget.over and first(data, "superar") != "1"):
+            action = f"/producto/{product_id}/tarea" if product_id else f"/tareas/{kind}"
+            fields = {"kind": kind} if product_id else {}
+            return render("Confirmar", pages.confirm_task(label, KIND_LABELS.get(kind.removesuffix("_de_nuevo"), kind),
+                                                          estimate, budget.message(), budget.over, action, fields,
+                                                          csrf(request), back))
+        real_kind, params = (("investigar", {"fresh": True}) if kind == "investigar_de_nuevo" else (kind, {}))
+        tools(request)["queue"].enqueue(real_kind, product_id, params, estimate)
+        return RedirectResponse("/tareas", status_code=303)
+
+    @app.post("/producto/{product_id}/tarea", response_class=HTMLResponse)
+    async def panel_task(request: Request, product_id: int):
+        body = (await request.body()).decode()
+        kind = (parse_qs(body).get("kind") or [""])[0]
+        if kind not in ("analizar", "investigar", "investigar_de_nuevo", "preparar"):
+            raise HTTPException(400, "Tarea inválida.")
+        with svc(request).sessions() as session:
+            product = session.get(Product, product_id)
+            label = f"#{product.id} {pages.product_name(product)}"
+        return await launch(request, kind, product_id, f"/producto/{product_id}", label)
+
+    @app.post("/tareas/procesar", response_class=HTMLResponse)
+    async def panel_process(request: Request):
+        return await launch(request, "procesar", None, "/", "Escanear carpetas, analizar fotos nuevas, identificar y preguntar")
+
+    @app.post("/tareas/drive")
+    async def panel_drive(request: Request):
+        await form(request)
+        tools(request)["queue"].enqueue("drive")
+        return RedirectResponse("/tareas", status_code=303)
+
+    @app.get("/tareas", response_class=HTMLResponse)
+    def panel_jobs(request: Request):
+        with svc(request).sessions() as session:
+            jobs = session.scalars(select(Job).order_by(Job.id.desc()).limit(30)).all()
+            return render("Tareas", pages.jobs_page(jobs))
+
+    @app.get("/parcial/tareas", response_class=HTMLResponse)
+    def panel_jobs_partial(request: Request):
+        with svc(request).sessions() as session:
+            jobs = session.scalars(select(Job).order_by(Job.id.desc()).limit(30)).all()
+            return HTMLResponse(pages.jobs_rows(jobs))
+
+    @app.get("/costos", response_class=HTMLResponse)
+    def panel_costs(request: Request):
+        sessions = svc(request).sessions
+        month_start = today_start().replace(day=1)
+        return render("Costos", pages.costs_page(spent(sessions, today_start()).total, spent(sessions, month_start).total,
+                                                 spent(sessions), svc(request).settings.ai_daily_budget_usd))
+
+    # --- subir fotos desde el celular -----------------------------------------
+    @app.get("/agregar", response_class=HTMLResponse)
+    def panel_add_page(request: Request):
+        return render("Agregar producto", pages.add_product(csrf(request)))
+
+    @app.post("/agregar", response_class=HTMLResponse)
+    async def panel_add(request: Request):
+        if int(request.headers.get("content-length") or 0) > MAX_UPLOAD_FILES * MELI_MAX_BYTES + 1_000_000:
+            return render("Agregar producto", pages.add_product(csrf(request), "Demasiado grande."), 413)
+        data = await request.form()
+        if not secrets.compare_digest(str(data.get("csrf") or ""), csrf(request)):
+            raise HTTPException(403, "El formulario venció: recargá la página.")
+        uploads = [f for f in data.getlist("fotos") if hasattr(f, "read")][:MAX_UPLOAD_FILES + 1]
+        if not uploads or len(uploads) > MAX_UPLOAD_FILES:
+            return render("Agregar producto", pages.add_product(csrf(request), f"Subí de 1 a {MAX_UPLOAD_FILES} fotos."), 400)
+        photos = []
+        for upload in uploads:
+            content = await upload.read(MELI_MAX_BYTES + 1)
+            if len(content) > MELI_MAX_BYTES:
+                return render("Agregar producto", pages.add_product(csrf(request), "Cada foto puede pesar hasta 10 MB."), 400)
+            try:
+                with Image.open(io.BytesIO(content)) as img:
+                    img.verify()
+                    fmt = (img.format or "").lower()
+            except (UnidentifiedImageError, OSError, ValueError):
+                return render("Agregar producto", pages.add_product(csrf(request), "Algún archivo no es una foto válida."), 400)
+            ext = {"jpeg": ".jpg", "png": ".png", "webp": ".webp", "heif": ".heic"}.get(fmt)
+            if ext is None:
+                return render("Agregar producto", pages.add_product(csrf(request), "Formatos admitidos: JPG, PNG, WEBP o HEIC."), 400)
+            photos.append((content, ext))
+        root = svc(request).settings.products_dir
+        base = slugify(str(data.get("nombre") or ""))[:40].strip("_-") or f"producto_{datetime.now():%Y%m%d_%H%M}"
+        folder, n = root / base, 2
+        while folder.exists():
+            folder, n = root / f"{base}_{n}", n + 1
+        folder.mkdir(parents=True)
+        for i, (content, ext) in enumerate(photos, 1):
+            (folder / f"foto_{i}{ext}").write_bytes(content)
+        estado = str(data.get("estado") or "")
+        if estado in CONDITION_WORDS.values():
+            update_notes_file(folder, {"estado": estado})
+        settings = svc(request).settings
+        old = datetime.now().timestamp() - settings.ingest_settle_seconds - 1
+        for f in folder.iterdir():  # ya terminaron de subirse: el escáner no tiene que esperar
+            os.utime(f, (old, old))
+        from meli.services import build_scanner
+
+        build_scanner(settings, svc(request).sessions).scan()
+        with svc(request).sessions() as session:
+            product = session.scalars(select(Product).where(Product.folder_path == folder.name)).first()
+        return RedirectResponse(f"/producto/{product.id}" if product else "/", status_code=303)
+
+    # --- publicaciones ---------------------------------------------------------
     @app.get("/borradores", response_class=HTMLResponse)
     def panel_drafts(request: Request):
         with svc(request).sessions() as session:
@@ -164,7 +447,7 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             items = [(l, session.get(Product, l.product_id)) for l in rows]
             for _, p in items:
                 p.images  # carga
-            return render("Borradores", pages.drafts(items, csrf_token))
+            return render("Borradores", pages.drafts(items, csrf(request)))
 
     @app.post("/borradores/aprobar", response_class=HTMLResponse)
     async def panel_batch(request: Request):
@@ -176,7 +459,7 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             with svc(request).sessions() as session:
                 listing = session.get(Listing, int(raw))
             if listing is None or listing.status != ListingStatus.DRAFT or listing.blocking or listing.warnings:
-                results.append(f"<li>{raw}: se saltea (tiene pendientes o avisos)</li>")
+                results.append(f"<li>{escape(raw)}: se saltea (tiene pendientes o avisos)</li>")
                 continue
             try:
                 report = tools(request)["listings"].publish(listing.id)
@@ -210,7 +493,7 @@ def create_app(services: Services | None = None, login_secret: str | None = None
                        if c in CONDITION_WORDS and c != product.condition]
             catalog_link = bool(ident and [c for c in ident.candidates or [] if not c["conflicts"]] and ident.match_level != "exacto")
             product.images  # carga
-            return render(listing.name, pages.preview(listing, product, rec, csrf_token, allowed, catalog_link))
+            return render(listing.name, pages.preview(listing, product, rec, csrf(request), allowed, catalog_link))
 
     @app.post("/publicacion/{listing_id}/editar")
     async def panel_edit(request: Request, listing_id: int):
@@ -226,8 +509,8 @@ def create_app(services: Services | None = None, login_secret: str | None = None
         if "description" in data:
             changes["description"] = first(data, "description")
         with svc(request).sessions() as session:
-            current = session.get(Listing, listing_id)
-            changes = {k: v for k, v in changes.items() if v != getattr(current, k)}
+            current_listing = session.get(Listing, listing_id)
+            changes = {k: v for k, v in changes.items() if v != getattr(current_listing, k)}
         if changes:
             tools(request)["listings"].edit(listing_id, **changes)
         return RedirectResponse(f"/publicacion/{listing_id}", status_code=303)
@@ -253,8 +536,9 @@ def create_app(services: Services | None = None, login_secret: str | None = None
 
     def reflow_page(request: Request, product_id: int, allow_research: bool = False) -> HTMLResponse:
         report = tools(request)["workflow"].reflow(product_id, allow_research=allow_research)
-        return render("Recalculado", pages.reflow_result(report.steps, product_id, report.listing_id, csrf_token,
-                                                         report.research_cost if report.needs_research else None))
+        return render("Recalculado", pages.reflow_result(report.steps, product_id, report.listing_id, csrf(request),
+                                                         report.research_cost if report.needs_research else None,
+                                                         getattr(report, "needs_texts", False)))
 
     @app.post("/producto/{product_id}/estado", response_class=HTMLResponse)
     async def panel_condition(request: Request, product_id: int):
@@ -276,6 +560,12 @@ def create_app(services: Services | None = None, login_secret: str | None = None
     @app.post("/producto/{product_id}/recalcular", response_class=HTMLResponse)
     async def panel_reflow(request: Request, product_id: int):
         data = await form(request)
+        if first(data, "investigar") == "1":
+            settings = svc(request).settings
+            budget = check_budget(svc(request).sessions, settings.ai_daily_budget_usd, estimate_for("investigar", product_id))
+            if budget.over:
+                return render("Tope diario", f'<div class="card warn">{escape(budget.message())} Lanzalo desde el producto '
+                                             f'para confirmarlo.</div><p><a href="/producto/{product_id}">Ir al producto</a></p>', 400)
         return reflow_page(request, product_id, allow_research=first(data, "investigar") == "1")
 
     @app.get("/producto/{product_id}/catalogo", response_class=HTMLResponse)
@@ -298,7 +588,7 @@ def create_app(services: Services | None = None, login_secret: str | None = None
                 "pictures": [p.get("secure_url") or p.get("url") for p in detail.get("pictures") or [] if p.get("url") or p.get("secure_url")],
                 "attributes": [(a.get("name", a.get("id")), a.get("value_name")) for a in detail.get("attributes") or [] if a.get("value_name")],
             })
-        return render("Catálogo", pages.catalog_choice(product, candidates, csrf_token))
+        return render("Catálogo", pages.catalog_choice(product, candidates, csrf(request)))
 
     @app.post("/producto/{product_id}/catalogo", response_class=HTMLResponse)
     async def panel_catalog_choose(request: Request, product_id: int):
@@ -318,8 +608,7 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             raise HTTPException(404)
         return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
-    @app.get("/api/comisiones/{listing_id}")
-    def panel_fees(request: Request, listing_id: int, price: float):
+    def fee_quotes(request: Request, listing_id: int, price: float) -> list[dict]:
         with svc(request).sessions() as session:
             listing = session.get(Listing, listing_id)
             product = session.get(Product, listing.product_id) if listing else None
@@ -334,7 +623,18 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             except MeliAPIError:
                 continue
             rows.append({"label": label, "fee": ars(quote.sale_fee), "net": ars(price - quote.sale_fee)})
-        return JSONResponse(rows)
+        return rows
+
+    @app.get("/api/comisiones/{listing_id}")
+    def panel_fees(request: Request, listing_id: int, price: float):
+        return JSONResponse(fee_quotes(request, listing_id, price))
+
+    @app.get("/parcial/comisiones/{listing_id}", response_class=HTMLResponse)
+    def panel_fees_partial(request: Request, listing_id: int, price: str = ""):
+        digits = "".join(ch for ch in price if ch.isdigit())
+        if not digits:
+            return HTMLResponse(pages.fee_rows([]))
+        return HTMLResponse(pages.fee_rows(fee_quotes(request, listing_id, float(digits))))
 
     return app
 

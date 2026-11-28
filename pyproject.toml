@@ -16,10 +16,13 @@ dependencies = [
     "anthropic>=1.13",
     "pillow>=11",
     "pillow-heif>=0.20",
+    "zxing-cpp>=2.3",  # lectura local (gratis) de códigos de barras en las fotos
+    "python-multipart>=0.0.9",  # subir fotos desde el celular en la web
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "respx>=0.21"]
+e2e = ["playwright>=1.48"]
 
 [project.scripts]
 meli = "meli.cli:app"
@@ -31,10 +34,14 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"meli.web" = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "--strict-markers"
 markers = [
     "smoke: tests rápidos de los flujos críticos; el CI los corre primero (pytest -m smoke)",
+    "e2e: recorrido en un navegador real (Playwright); solo con E2E=1",
 ]

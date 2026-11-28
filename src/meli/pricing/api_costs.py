@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 PRICES = {  # modelo: (entrada, salida, lectura de caché)
     "claude-opus-5-5": (4.0, 20.0, 0.20),
-    "claude-sonnet-5-5": (2.0, 10.0, 0.20),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10),
     "claude-haiku-4-5": (1.0, 5.0, 0.10),
 }
 CACHE_WRITE_FACTOR = 1.25

@@ -3,6 +3,12 @@
 Nota pedida el 2026-11-27, **para revisar entre los dos antes de implementar**. Primero van los
 pedidos del usuario; después, las notas propias, con las preguntas a decidir.
 
+**Decisiones del 2026-11-28 (implementadas ese día, antes de la Fase 6):**
+- las tareas largas corren dentro de `meli serve`;
+- se suma la lectura local del código de barras (zxing-cpp);
+- acceso con PIN y sesión de 30 días revocable;
+- la interfaz se arma con htmx y HTML generado en el servidor.
+
 ## 1. Pedidos
 
 1. **Todas las funciones desde la web, no solo la vista previa.**
@@ -105,3 +111,30 @@ pedidos del usuario; después, las notas propias, con las preguntas a decidir.
 6. Pruebas en el navegador.
 
 Esto se puede hacer antes de la Fase 6 o entre medio. Lo decidimos al revisar esta nota.
+
+## 4. Implementado (2026-11-28)
+
+1. **Cola de tareas y tope de gasto:**
+   - `orchestrator/jobs.py` (tabla `jobs`, un worker dentro de `meli serve`; lo interrumpido no se
+     relanza solo);
+   - `orchestrator/spending.py` (`AI_DAILY_BUDGET_USD`, también en la terminal).
+2. **Código de barras local:**
+   - `ingest/barcodes.py` (zxing-cpp; EAN/UPC con dígito verificador), leído al escanear y
+     guardado por foto;
+   - se usa en la identificación, las preguntas, el precio y la publicación;
+   - con coincidencia exacta y precio ganador de ML no se paga la búsqueda web.
+3. **Tarjetas y formularios:** productos con portada y próximo paso, página de producto con las
+   preguntas como formulario y las acciones con su costo, más las páginas Tareas (con avance vía
+   htmx) y Costos.
+4. **Estética inspirada en Mercado Libre** (sin su logo ni su nombre) y guía de primeros pasos.
+5. **Subida desde el celular y acceso:**
+   - subida con `capture`: tipo y tamaño validados, nombres generados por la app;
+   - acceso con PIN (PBKDF2, límite de intentos) y sesiones de 30 días revocables
+     (`meli web pin` / `meli web revocar`).
+6. **Pruebas en el navegador:**
+   - `tests/test_e2e_panel.py` (Playwright, tamaño celular) corre con `E2E=1`;
+   - el CI lo corre solo en `main`.
+
+Además: Content-Security-Policy sin scripts en línea (htmx 2.0.4 incluido en el proyecto,
+verificado contra dos CDN), y redactar de nuevo una publicación también pide confirmación
+(antes los arreglos con un clic podían redactar sin preguntar).

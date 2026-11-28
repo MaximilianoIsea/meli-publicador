@@ -59,6 +59,22 @@ def _open_browser(url: str) -> None:
     webbrowser.open(url)
 
 
+def sync_quiet(settings: Settings) -> list[str]:
+    """Para la web: baja lo nuevo y devuelve el resumen en líneas."""
+    if not settings.drive_folder_id:
+        raise DriveAuthError("Drive no está configurado: ./meli drive connect")
+    engine, sessions = build_database(settings)
+    try:
+        with httpx.Client(timeout=settings.http_timeout_seconds) as http:
+            summary = DriveSync(http, _auth(settings, http, sessions), settings.drive_folder_id, settings.products_dir,
+                                settings.drive_manifest_path, settle_seconds=settings.drive_settle_seconds).sync()
+    finally:
+        engine.dispose()
+    return ([f"{len(summary.downloaded)} archivo(s) nuevo(s), {summary.unchanged} sin cambios."]
+            + [f"↓ {rel}" for rel in summary.downloaded]
+            + [f"… {rel} se está subiendo: se baja la próxima vez" for rel in summary.waiting])
+
+
 @drive_app.command("connect")
 def connect(carpeta: str = typer.Argument(None, help="Link de la carpeta de Drive (o su id).")) -> None:
     """Autoriza el acceso de solo lectura y elige la carpeta de Drive con las fotos."""

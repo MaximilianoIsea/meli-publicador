@@ -3,7 +3,7 @@
 import typer
 from sqlalchemy import select
 
-from meli.cli_products import _linked_services, _settings
+from meli.cli_products import _linked_services, _settings, budget_ok
 from meli.config import Settings
 from meli.db.models import Listing, ListingStatus, PriceRecommendation, Product
 from meli.errors import MeliError
@@ -47,6 +47,8 @@ def _run_prepare(settings: Settings, service: ListingService, ids: list[int] | N
         cost = len(with_ai) * _TEXT_USAGE.cost(settings.listing_model or settings.vision_model)
         typer.echo(f"Redactar {len(with_ai)} publicación(es) ≈ US$ {cost:.2f} (el resto reusa sus textos, sin costo)")
         if not yes and not confirm("¿Seguimos?", default=True):
+            return []
+        if not budget_ok(settings, service._sessions, cost, yes):
             return []
     ready = []
     typer.echo(f"Preparando {len(targets)} publicación(es) y validándolas con Mercado Libre (no se publica nada)...")
@@ -130,6 +132,9 @@ def _reflow(workflow: Workflow, product_id: int) -> None:
     if report.needs_research and confirm(f"Hace falta investigar el precio de nuevo (≈ US$ {report.research_cost:.2f}). ¿Seguimos?",
                                          default=False):
         report = workflow.reflow(product_id, allow_research=True)
+    if report.needs_texts and confirm(f"Hace falta redactar la publicación de nuevo (≈ US$ {_TEXT_USAGE.cost('claude-opus-5-5'):.2f}). ¿Seguimos?",
+                                      default=True):
+        report = workflow.reflow(product_id, allow_texts=True)
     for step in report.steps:
         typer.echo(f"  • {step}")
 

@@ -12,6 +12,7 @@ import io
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from meli.ingest.barcodes import read_gtin
 from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 from pillow_heif import register_heif_opener
 
@@ -57,6 +58,7 @@ class ImageReport:
     format: str | None = None
     sharpness: float | None = None
     dhash: str | None = None
+    barcode: str | None = None  # EAN/UPC leído localmente (gratis)
     issues: list[str] = field(default_factory=list)
 
     @property
@@ -108,6 +110,7 @@ def inspect_image(path: Path, blur_threshold: float) -> ImageReport:
             report.width, report.height = oriented.size
             report.sharpness = round(sharpness_score(img), 1)
             report.dhash = dhash(img)
+            report.barcode = read_gtin(oriented)
     except (UnidentifiedImageError, OSError, ValueError):
         report.issues.append(ISSUE_UNREADABLE)
         return report

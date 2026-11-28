@@ -18,7 +18,10 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from PIL import Image, ImageOps
+
 from meli.db.models import ImageFingerprint, Product, ProductImage, ProductStatus
+from meli.ingest.barcodes import read_gtin
 from meli.ingest.images import IMAGE_EXTENSIONS, ISSUE_DUPLICATE, ImageReport, inspect_image
 from meli.ingest.notes import NOTES_FILENAME, NotesError, notes_key, pricing_inputs, read_notes
 
@@ -119,6 +122,7 @@ class FolderScanner:
                     product.status = ProductStatus.FOLDER_MISSING
                     summary.missing.append(product.folder_path)
             self._promote_orphan_duplicates(session)
+            self._read_missing_barcodes(session)
 
         log.info(
             "scan_done",
@@ -231,6 +235,7 @@ class FolderScanner:
                 sharpness=r.sharpness,
                 issues=r.issues,
                 usable=r.usable,
+                barcode=r.barcode or "",  # "" = ya se buscó y no había código
             )
             for r in reports
         ]
@@ -252,6 +257,16 @@ class FolderScanner:
             return
 
         product.status = ProductStatus.PENDING_ANALYSIS
+
+    def _read_missing_barcodes(self, session: Session) -> None:
+        """Fotos escaneadas antes de la lectura local de códigos: se leen una sola vez (gratis)."""
+        for img in session.scalars(select(ProductImage).where(ProductImage.barcode.is_(None), ProductImage.usable.is_(True))):
+            path = self._root / img.product.folder_path / img.filename
+            try:
+                with Image.open(path) as opened:
+                    img.barcode = read_gtin(ImageOps.exif_transpose(opened)) or ""
+            except (OSError, ValueError):
+                img.barcode = ""
 
     @staticmethod
     def _promote_orphan_duplicates(session: Session) -> None:

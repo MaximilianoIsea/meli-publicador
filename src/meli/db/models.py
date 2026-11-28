@@ -128,6 +128,7 @@ class ProductImage(Base):
     sharpness: Mapped[float | None] = mapped_column(Float, nullable=True)
     issues: Mapped[list[str]] = mapped_column(JSON, default=list)
     usable: Mapped[bool] = mapped_column(default=True)
+    barcode: Mapped[str | None] = mapped_column(String(14), nullable=True)  # leído localmente, gratis
 
     product: Mapped[Product] = relationship(back_populates="images")
 
@@ -360,3 +361,53 @@ class DriveToken(Base):
     refresh_token_enc: Mapped[bytes] = mapped_column(LargeBinary)
     scope: Mapped[str] = mapped_column(String(512))
     connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JobStatus:
+    PENDING = "pendiente"
+    RUNNING = "corriendo"
+    DONE = "lista"
+    ERROR = "error"
+    INTERRUPTED = "interrumpida"  # se cortó el servidor: no se relanza sola (puede ser paga)
+
+
+class Job(Base):
+    """Tarea larga lanzada desde la web (analizar, investigar, preparar, procesar, Drive)."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True, index=True)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default=JobStatus.PENDING, index=True)
+    estimate_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    progress: Mapped[str] = mapped_column(Text, default="")
+    result: Mapped[list[str]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WebSession(Base):
+    """Sesión del panel web (30 días). Se guarda solo el hash del token: la cookie no se puede reconstruir."""
+
+    __tablename__ = "web_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    via: Mapped[str] = mapped_column(String(16))  # link / pin
+    user_agent: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(default=False)
+
+
+class WebSetting(Base):
+    """Ajustes del panel web (por ahora, el hash del PIN)."""
+
+    __tablename__ = "web_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)

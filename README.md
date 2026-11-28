@@ -10,7 +10,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | [docs/AGENTES.md](docs/AGENTES.md) | Cada agente de IA: prompt exacto, qué devuelve y qué reglas deciden sobre su resultado |
 | [docs/PROMPT_GENERICO.md](docs/PROMPT_GENERICO.md) | Prompt autosuficiente para recrear el proyecto y sus agentes desde cero |
 | [docs/PLAN_FASE5.md](docs/PLAN_FASE5.md) | Fase 5 (completa): vista previa, aprobación, publicación, panel web y fotos desde Google Drive |
-| [docs/PLAN_UI.md](docs/PLAN_UI.md) | Nota a revisar: la web como forma principal de uso (todas las funciones, estética tipo Mercado Libre) |
+| [docs/PLAN_UI.md](docs/PLAN_UI.md) | La web como forma principal de uso: decisiones e implementación |
 | [docs/ANALISIS_COMPETITIVO_FASE4.md](docs/ANALISIS_COMPETITIVO_FASE4.md) | Comparación con las herramientas de Mercado Libre y diseño de la Fase 4 |
 
 ## Estado
@@ -23,6 +23,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 4. Investigación de precios, precio recomendado y reconocimiento de productos existentes | ✅ |
 | 5. Vista previa y aprobación (terminal y web), fotos desde Google Drive ([plan](docs/PLAN_FASE5.md)) | ✅ |
 | 6. Publicación por API | ✅ |
+| Panel web completo (plan de la UI) | ✅ |
 | 7. Detección automática de carpetas nuevas | pendiente |
 | 8-9. Monitoreo y actualización | pendiente |
 | 10. Dashboard | pendiente |
@@ -278,14 +279,45 @@ Cómo se cuida la publicación:
 - **Auditoría:** cada preparación, edición, aprobación, rechazo y publicación queda registrada
   (tabla `listing_events`, con origen terminal, web o automático).
 
-### Panel web (también desde el celular)
+### Panel web: todo desde el navegador o el celular
 
-`./meli serve` imprime un link secreto al panel: borradores con aprobación por lote, vista previa
-con fotos, edición con la comisión recalculada al escribir el precio, arreglos con un clic y la
-elección del producto del catálogo viendo las fotos de cada candidato. El link deja una cookie
-segura; cada formulario tiene protección anti-CSRF y publicar también pide escribir `publicar`.
-Para usarlo desde el celular, exponé el puerto con un túnel HTTPS (por ejemplo, el mismo que usás
-para el callback de Mercado Libre).
+`./meli serve` levanta el panel. En la computadora entrás con el link que imprime. Desde el
+celular, con tu PIN (`./meli web pin`, de 6 a 12 números). Desde el panel podés:
+
+- **Ver tus productos como tarjetas,** con la foto de portada, el precio y el próximo paso.
+- **Procesar las fotos nuevas, analizar, investigar el precio y preparar la publicación:** todo lo
+  pago muestra antes el costo estimado y lo que llevás gastado hoy.
+- **Responder lo que falta en formularios** (estado, medidas, código de barras...). Se guarda en
+  `info.txt` y se recalcula sin IA.
+- **Subir fotos desde la cámara del celular** (Agregar producto) y bajar las de Google Drive.
+- **Revisar, editar, aprobar o rechazar publicaciones:**
+  - la comisión de Clásica y Premium se recalcula mientras escribís el precio;
+  - podés elegir el producto del catálogo viendo las fotos;
+  - hay aprobación por lote.
+- **Seguir las tareas largas,** que corren de a una dentro de `meli serve`, y ver los costos de IA.
+
+La estética está inspirada en Mercado Libre (barra amarilla, botones azules, tarjetas blancas),
+pero sin su logo ni su nombre: es tu herramienta, no una página de Mercado Libre.
+
+**Seguridad del panel:**
+- **Sesión:** dura 30 días; `./meli web revocar` las cierra todas.
+- **PIN:** máximo 5 intentos fallidos cada 15 minutos.
+- **Protecciones:** cookie segura, anti-CSRF en cada formulario y una política de seguridad sin
+  scripts externos (htmx va incluido en el proyecto).
+- **Publicar** pide escribir `publicar`.
+
+Para usarlo desde el celular fuera de tu casa, exponé el puerto con un túnel HTTPS.
+
+### Gasto de IA bajo control
+
+- **Tope diario** `AI_DAILY_BUDGET_USD` (por defecto US$ 3): si una acción lo supera, pide una
+  confirmación extra. Con `--si`, en la terminal frena en lugar de seguir solo.
+- **Código de barras leído en tu computadora, gratis:** si alguna foto muestra el código, se lee
+  sin IA y se busca el producto exacto en el catálogo. Con coincidencia exacta y precio ganador de
+  Mercado Libre, **no se paga la búsqueda web** (`RESEARCH_SKIP_WITH_BUY_BOX`). Incluí la foto del
+  código desde el principio: sumar fotos después obliga a volver a analizarlas. Si el producto ya
+  está analizado, escribí los números en la pregunta del código de barras.
+- `./meli costs` y la página Costos muestran lo gastado hoy, en el mes y en total.
 
 ### Fotos desde Google Drive
 
@@ -341,7 +373,8 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli publicar <n>` | Retoma una publicación que se cortó (verifica por SKU) o reintenta la descripción |
 | `meli publicaciones` | Lista borradores, publicadas y rechazadas |
 | `meli revisar --lote` | Aprueba juntas las publicaciones sin pendientes ni avisos |
-| `meli serve` | Panel web (vista previa y aprobación, también desde el celular) y login desde el navegador. Imprime un link secreto: sin él no se entra, y el callback nunca reemplaza una cuenta ya vinculada |
+| `meli serve` | Panel web con todas las funciones (también desde el celular) y login desde el navegador. Imprime un link secreto; el callback nunca reemplaza una cuenta ya vinculada |
+| `meli web pin` / `meli web revocar` | PIN para entrar al panel desde el celular / cerrar todas las sesiones |
 | `meli drive connect` / `sync` / `status` / `disconnect` | Fotos desde una carpeta de Google Drive (solo lectura) |
 | `meli process --drive` | Baja lo nuevo de Drive y procesa todo |
 | `meli auth login` | Vincula la cuenta (flujo manual: pegás la URL de redirección) |

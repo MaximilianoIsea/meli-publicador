@@ -19,7 +19,7 @@ from meli.catalog.matcher import norm
 from meli.db.models import utcnow
 from meli.db.session import as_utc
 from meli.ingest.notes import pricing_inputs
-from meli.orchestrator.questions import with_declared
+from meli.orchestrator.questions import local_barcode, with_declared
 from meli.pricing.engine import STRATEGY_LABELS, Observation, PricingInput, ars, calculate
 from meli.pricing.exchange import ExchangeRateError, MepRateProvider
 from meli.pricing.fees import FeeCalculator
@@ -61,8 +61,10 @@ class ProductPricer:
         min_attribute_confidence: float,
         research_cache_hours: int = 72,
         import_factor: float = 1.0,
+        skip_with_buy_box: bool = True,
     ):
         self._import_factor = import_factor
+        self._skip_with_buy_box = skip_with_buy_box
         self._sessions = sessions
         self._agent = agent
         self._catalog = catalog
@@ -106,7 +108,7 @@ class ProductPricer:
                 return PricingReport(product_id, product.folder_path, product.status, message="Primero hay que analizar e identificar el producto.")
             if product.condition is None:
                 return PricingReport(product_id, product.folder_path, product.status, message="Falta confirmar el estado del artículo (info.txt).")
-            result = with_declared(load_vision_result(analysis.result), product.seller_notes or {})
+            result = with_declared(load_vision_result(analysis.result), product.seller_notes or {}, local_barcode(product))
             base_reasons = (
                 identification_review_reasons(result, self._min_confidence)
                 + list(analysis.condition_decision.get("review_reasons", []))
@@ -137,6 +139,13 @@ class ProductPricer:
             )
 
         research = None if fresh else self._reusable_research(identity)
+        if research is None and self._skip_with_buy_box and self._buy_box(ctx["catalog_product_id"]):
+            # Coincidencia exacta con el catálogo y precio ganador de ML (API oficial, gratis): no hace
+            # falta pagar una búsqueda web. Es el ahorro que da la foto del código de barras.
+            research = ResearchOutcome(report=ResearchReport(
+                observations=[], specs=[],
+                summary="Coincidencia exacta con el catálogo: se usó el precio ganador de Mercado Libre y no se buscó en la web.",
+            ), researched_at=utcnow().isoformat())
         if research is None:
             try:
                 research = self._agent.research(facts)
@@ -252,6 +261,9 @@ class ProductPricer:
                      ("brand", "license", "model", "series_number", "variant", "version", "color", "capacity", "size")}
             facts["unbranded"] = result.unbranded
             identity = identity_key(product, ident, facts)
+            catalog_product_id = ident.catalog_product_id
+        if self._skip_with_buy_box and self._buy_box(catalog_product_id):
+            return False  # alcanza con el precio ganador del catálogo (gratis)
         return self._reusable_research(identity) is None
 
     def estimated_research_cost(self) -> float:

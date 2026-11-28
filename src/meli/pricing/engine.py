@@ -262,7 +262,7 @@ def calculate(data: PricingInput) -> PricingResult:
             o.discard_reason = f"No es comparable con un artículo {label}."
 
     used_sources = [o for o in obs if o.used]
-    if base and len(used_sources) < data.min_sources:
+    if base and len(used_sources) < data.min_sources and not buy_box:
         reasons.append(f"Solo {len(used_sources)} fuente(s) válida(s) (mínimo {data.min_sources}): el precio es poco confiable.")
 
     strategies: dict[str, float] = {}

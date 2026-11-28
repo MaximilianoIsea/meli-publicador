@@ -568,14 +568,30 @@ escaneo sin espera, estado (sin IA), identificación (gratis), preguntas, precio
 investigación es reusable o se confirma el costo) y borrador. Los textos de la IA no dependen del
 estado ni de esas respuestas, así que no se vuelven a pagar.
 
-### Panel web (`src/meli/web/`)
+### Panel web (`src/meli/web/`) y tareas (`orchestrator/jobs.py`)
 
-Mismo servicio que la terminal (`origin = "web"` en la auditoría):
-- **Acceso:** con el link secreto de `meli serve`, que deja una cookie HttpOnly y
-  SameSite=Strict.
-- **Formularios:** con token anti-CSRF y todo el texto escapado.
-- **Fotos:** solo las registradas en la base.
-- **Comisiones en vivo:** `/api/comisiones/{id}` calcula Clásica y Premium.
+Todas las funciones desde el navegador, con los mismos servicios que la terminal (`origin = "web"`
+en la auditoría). Ver `docs/PLAN_UI.md`.
+- **Acceso:**
+  - link secreto de `meli serve` o PIN (PBKDF2, 5 intentos cada 15 minutos);
+  - sesiones de 30 días en `web_sessions` (solo el hash del token), revocables;
+  - cookie HttpOnly/SameSite=Strict y anti-CSRF derivado de la sesión.
+- **Navegador:** CSP sin scripts en línea, todo el texto escapado, fotos solo registradas y
+  subidas validadas.
+- **Tareas largas** (procesar, analizar, investigar, preparar, Drive):
+  - se encolan en `jobs` y las corre un worker dentro de `serve`, de a una;
+  - lo pago se encola solo después de confirmar el costo y el tope diario
+    (`orchestrator/spending.py`);
+  - lo que quedó corriendo al cortarse el servidor se marca interrumpido y no se relanza.
+
+### Código de barras local (`ingest/barcodes.py`)
+
+- **Lectura:** zxing-cpp lee EAN/UPC en cada foto al escanearla (gratis) y solo acepta códigos con
+  dígito verificador válido.
+- **Uso:** `with_declared` lo usa cuando la IA no vio el código: identificación por GTIN, sin la
+  pregunta de la foto del código, GTIN en la publicación.
+- **Ahorro:** con coincidencia exacta y precio ganador de ML, el pricer no llama a la búsqueda web
+  (`RESEARCH_SKIP_WITH_BUY_BOX`).
 
 ### Fotos desde Google Drive (`src/meli/drive/`)
 

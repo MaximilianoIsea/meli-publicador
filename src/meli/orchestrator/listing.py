@@ -39,7 +39,7 @@ from meli.listing.api import PICTURES_REQUIRED, ListingAPI
 from meli.listing.payload import GTIN_HELP, ListingInput, build_listing
 from meli.listing.pictures import prepare_for_upload
 from meli.listing.quality import estimate as quality_estimate
-from meli.orchestrator.questions import normalize_key, with_declared
+from meli.orchestrator.questions import local_barcode, normalize_key, with_declared
 from meli.listing.rules import clean_description, clean_name, description_problems, fallback_name, name_problems
 
 log = logging.getLogger(__name__)
@@ -66,6 +66,7 @@ class PrepareReport:
     ready: bool
     message: str = ""
     ai_used: bool = False
+    needs_ai: bool = False
 
 
 @dataclass
@@ -174,7 +175,7 @@ class ListingService:
             return draft.texts_key != self._texts_key(session, product, ident, rec, analysis)
 
     # --- preparar ----------------------------------------------------------
-    def prepare(self, product_id: int) -> PrepareReport:
+    def prepare(self, product_id: int, allow_ai: bool = True) -> PrepareReport:
         with self._sessions() as session:
             product = session.get(Product, product_id)
             folder = product.folder_path
@@ -185,7 +186,7 @@ class ListingService:
                 return PrepareReport(product_id, folder, None, False, "Falta identificar el producto en Mercado Libre.")
             if rec is None or rec.recommended_price is None:
                 return PrepareReport(product_id, folder, None, False, "Falta el precio: ./meli price")
-            result = with_declared(load_vision_result(analysis.result), product.seller_notes or {})
+            result = with_declared(load_vision_result(analysis.result), product.seller_notes or {}, local_barcode(product))
             notes = product.seller_notes or {}
             draft = self._draft(session, product_id)
             edited = {f: getattr(draft, f) for f in (draft.edited if draft else [])}
@@ -198,6 +199,9 @@ class ListingService:
         usage = None
         if reuse:
             name, options, ai_body = draft.name, draft.name_options, draft.ai_description or ""
+        elif not allow_ai:
+            return PrepareReport(product_id, folder, draft.id if draft else None, False,
+                                 "Hace falta redactar la publicación de nuevo (IA, unos centavos).", needs_ai=True)
         else:
             if self._agent is None:
                 raise ListingError("Para redactar la publicación falta la API key de Anthropic: ./meli setup")
@@ -318,7 +322,7 @@ class ListingService:
                 ident, rec, analysis = self._current(session, product)
                 category, attrs = self._category(ident.category_id)
                 max_len = ident.max_title_length or (category.get("settings") or {}).get("max_title_length") or 60
-                self._build_and_validate(session, listing, product, with_declared(load_vision_result(analysis.result), product.seller_notes or {}), ident, rec,
+                self._build_and_validate(session, listing, product, with_declared(load_vision_result(analysis.result), product.seller_notes or {}, local_barcode(product)), ident, rec,
                                          category, attrs, max_len)
                 if listing.blocking:
                     listing.status = ListingStatus.DRAFT
@@ -487,7 +491,7 @@ class ListingService:
         return self._categories[category_id]
 
     def _texts_key(self, session: Session, product: Product, ident, rec, analysis) -> str:
-        result = with_declared(load_vision_result(analysis.result), product.seller_notes or {})
+        result = with_declared(load_vision_result(analysis.result), product.seller_notes or {}, local_barcode(product))
         facts = listing_facts(result, ident, rec, product.seller_notes or {}, self._min_confidence)
         return _key([facts, ident.max_title_length])
 

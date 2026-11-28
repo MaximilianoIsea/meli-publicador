@@ -184,6 +184,7 @@ def build_pricer(services: Services, client: anthropic.Anthropic | None = None) 
         min_attribute_confidence=settings.min_attribute_confidence,
         research_cache_hours=settings.research_cache_hours,
         import_factor=settings.pricing_import_factor,
+        skip_with_buy_box=settings.research_skip_with_buy_box,
     )
 
 
@@ -220,3 +221,63 @@ def build_workflow(services: Services, client: anthropic.Anthropic | None = None
     return Workflow(services.sessions, settings.products_dir, scanner=scanner,
                     refresher=build_refresher(settings, services.sessions), identifier=build_identifier(services),
                     pricer=pricer, listings=build_listing_service(services, client))
+
+
+def build_job_queue(services: Services, workflow=None):
+    """Cola de tareas de la web con los mismos servicios que la terminal."""
+    from meli.orchestrator.jobs import JobQueue
+    from meli.orchestrator.questions import QuestionPlanner
+
+    settings = services.settings
+    workflow = workflow or build_workflow(services)
+    analyzer = build_analyzer(settings, services.sessions) if has_anthropic_credentials(settings) else None
+
+    def need(component, what: str):
+        if component is None:
+            raise RuntimeError(f"Para {what} falta la API key de Anthropic: ./meli setup")
+        return component
+
+    def reflow_lines(product_id: int) -> list[str]:
+        return workflow.reflow(product_id).steps
+
+    def analizar(product_id, params, progress):
+        progress("Analizando las fotos con IA...")
+        report = need(analyzer, "analizar fotos").analyze(product_id)
+        return [report.message or f"Fotos analizadas: {report.status}."] + reflow_lines(product_id)
+
+    def investigar(product_id, params, progress):
+        progress("Buscando precios en la web y en Mercado Libre...")
+        report = need(workflow._pricer, "investigar precios").price(product_id, fresh=bool(params.get("fresh")))
+        return [report.message or "Precio calculado."] + reflow_lines(product_id)
+
+    def preparar(product_id, params, progress):
+        progress("Redactando y validando con Mercado Libre...")
+        report = workflow._listings.prepare(product_id, allow_ai=True)
+        return [report.message or ("Lista para revisar." if report.ready else "Armada, con pendientes.")]
+
+    def procesar(product_id, params, progress):
+        progress("Buscando fotos nuevas...")
+        summary = build_scanner(settings, services.sessions).scan()
+        lines = [f"{len(summary.new)} carpeta(s) nueva(s), {len(summary.changed)} con cambios."]
+        pending = analyzer.pending_ids() if analyzer is not None else []
+        if analyzer is None and (summary.new or summary.changed):
+            lines.append("Hay fotos nuevas, pero para analizarlas falta la API key de Anthropic: ./meli setup")
+        for i, pid in enumerate(pending, 1):
+            progress(f"Analizando {i} de {len(pending)}...")
+            lines.append(f"#{pid}: {analyzer.analyze(pid).status}")
+        for pid in workflow._refresher.notes_changed_ids():
+            workflow._refresher.refresh_from_notes(pid)
+        for pid in workflow._identifier.pending_ids():
+            progress(f"Identificando #{pid} en Mercado Libre...")
+            workflow._identifier.identify(pid)
+        QuestionPlanner(services.sessions, settings.products_dir).update()
+        return lines + ["Identificación y preguntas actualizadas."]
+
+    def drive(product_id, params, progress):
+        from meli.cli_drive import sync_quiet
+
+        progress("Bajando fotos nuevas de Google Drive...")
+        return sync_quiet(settings)
+
+    return JobQueue(services.sessions, {"analizar": analizar, "investigar": investigar, "preparar": preparar,
+                                        "procesar": procesar, "drive": drive})

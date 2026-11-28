@@ -66,8 +66,16 @@ SERIES_KEYS = ("numero de la coleccion", "numero de coleccion", "numero")
 BRAND_KEYS = ("marca", "fabricante")
 
 
-def with_declared(result: VisionResult, notes: dict) -> VisionResult:
-    """Lo que declaró el vendedor (marca, número de colección) completa lo que no se vio en las fotos."""
+def local_barcode(product: Product) -> str | None:
+    """Código de barras leído localmente en alguna foto usable (gratis, antes de la IA)."""
+    return next((img.barcode for img in product.images if img.usable and img.barcode), None)
+
+
+def with_declared(result: VisionResult, notes: dict, barcode: str | None = None) -> VisionResult:
+    """Lo que declaró el vendedor (marca, número de colección) y el código leído localmente completan
+    lo que la IA no vio en las fotos."""
+    if barcode and not result.barcode.value:
+        result.barcode = Detected(value=barcode, confidence=1.0, evidence="leído en la foto (lectura local, gratis)")
     declared = {normalize_key(k): v for k, v in (notes.get("extra") or {}).items() if v}
     for keys, field in ((BRAND_KEYS, "brand"), (SERIES_KEYS, "series_number")):
         value = next((declared[k] for k in keys if k in declared), None)
@@ -200,7 +208,7 @@ class QuestionPlanner:
                                                 CatalogIdentification.fingerprint == product.fingerprint)
             .order_by(CatalogIdentification.id.desc())
         ).first()
-        result = load_vision_result(analysis.result)
+        result = with_declared(load_vision_result(analysis.result), product.seller_notes or {}, local_barcode(product))
         autofilled = [
             (a["name"], str(a["value"]), a["source"]) for a in (ident.attributes if ident else {}).values()
             if a.get("source") in AUTOFILL_SOURCES

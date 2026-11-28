@@ -31,6 +31,7 @@ class ReflowReport:
     research_cost: float = 0.0
     listing_id: int | None = None
     ready: bool = False
+    needs_texts: bool = False  # hay que redactar de nuevo (IA): la web lo ofrece con su costo
 
 
 class Workflow:
@@ -59,7 +60,7 @@ class Workflow:
         self._write(product_id, {key: value.strip()})
 
     # --- recalcular --------------------------------------------------------
-    def reflow(self, product_id: int, allow_research: bool = False) -> ReflowReport:
+    def reflow(self, product_id: int, allow_research: bool = False, allow_texts: bool = False) -> ReflowReport:
         report = ReflowReport(product_id)
         self._scanner.scan()  # toma el info.txt nuevo (sin IA: la huella es de las fotos)
         if product_id in self._refresher.notes_changed_ids():
@@ -77,8 +78,10 @@ class Workflow:
                 return report
             self._pricer.price(product_id)
             report.steps.append("Precio recalculado.")
-        prepared = self._listings.prepare(product_id)
-        report.listing_id, report.ready = prepared.listing_id, prepared.ready
+        if self._pricer is not None and product_id in self._pricer.pending_ids():
+            return report  # sin precio todavía (por ejemplo, falta información): no hay publicación que armar
+        prepared = self._listings.prepare(product_id, allow_ai=allow_texts)
+        report.listing_id, report.ready, report.needs_texts = prepared.listing_id, prepared.ready, prepared.needs_ai
         if prepared.message:
             report.steps.append(prepared.message)
         else:

@@ -82,10 +82,11 @@ def identified(sessions, root, notes="estado: usado\ncosto: 200000\npeso: 800 g"
     return pid
 
 
-def pricer(sessions, research=None, fees=None, rates=None, catalog=None, strategy="equilibrado", shipping=0):  # noqa: F811
+def pricer(sessions, research=None, fees=None, rates=None, catalog=None, strategy="equilibrado", shipping=0,  # noqa: F811
+           skip_with_buy_box=False):
     return ProductPricer(sessions, research or FakeResearch(), catalog or CatalogWithBuyBox(), fees or FakeFees(),
                          rates or FakeRates(), min_sources=2, strategy=strategy, shipping_cost=shipping,
-                         min_attribute_confidence=0.7)
+                         min_attribute_confidence=0.7, skip_with_buy_box=skip_with_buy_box)
 
 
 def recommendation(sessions, pid) -> PriceRecommendation:  # noqa: F811
