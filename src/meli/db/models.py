@@ -384,6 +384,7 @@ class Job(Base):
     estimate_usd: Mapped[float] = mapped_column(Float, default=0.0)
     progress: Mapped[str] = mapped_column(Text, default="")
     result: Mapped[list[str]] = mapped_column(JSON, default=list)
+    output: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)  # resultado estructurado (ej. plan de orden)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -496,3 +497,18 @@ class PriceProposal(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Notification(Base):
+    """Novedades de la detección automática (Fase 7): fotos sueltas, productos nuevos, listos para analizar."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(255), unique=True)  # evita repetir el mismo aviso
+    kind: Mapped[str] = mapped_column(String(32))
+    message: Mapped[str] = mapped_column(Text)
+    link: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    product_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    seen: Mapped[bool] = mapped_column(default=False)

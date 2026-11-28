@@ -24,7 +24,7 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 5. Vista previa y aprobación (terminal y web), fotos desde Google Drive ([plan](docs/PLAN_FASE5.md)) | ✅ |
 | 6. Publicación por API | ✅ |
 | Panel web completo (plan de la UI) | ✅ |
-| 7. Detección automática de carpetas nuevas | pendiente |
+| 7. Detección automática de fotos y carpetas nuevas | ✅ |
 | 8-9. Monitoreo y actualización de precios (la "Fase 6" del plan de trabajo) | ✅ |
 | 10. Dashboard | pendiente |
 
@@ -319,6 +319,28 @@ Para usarlo desde el celular fuera de tu casa, exponé el puerto con un túnel H
   está analizado, escribí los números en la pregunta del código de barras.
 - `./meli costs` y la página Costos muestran lo gastado hoy, en el mes y en total.
 
+### Detección automática (Fase 7)
+
+No hace falta correr comandos cada vez que sacás fotos. Mientras `meli serve` está prendido (o con
+`./meli vigilar` en la terminal), cada 5 minutos (`DETECT_INTERVAL_MINUTES`), **gratis**:
+
+- baja lo nuevo de tu carpeta de Google Drive, si la conectaste;
+- detecta fotos sueltas y carpetas nuevas o cambiadas, esperando a que terminen de copiarse;
+- deja avisos en **Novedades**, en el inicio de la web: "Producto nuevo", "Fotos listas para
+  analizar (≈ US$ X)" o "Hay N fotos sueltas". Cada aviso aparece una sola vez.
+
+**Lo pago, solo si lo activás**, y siempre dentro del tope diario (si se pasa, se pausa y te avisa):
+
+| Opción | Qué hace sola |
+|---|---|
+| `AUTO_ANALYZE=true` | Analiza con IA las fotos nuevas |
+| `AUTO_RESEARCH=true` | Investiga el precio cuando no falta información |
+| `AUTO_PREPARE=true` | Arma la publicación cuando hay precio |
+| `AUTO_PUBLISH` | **Sigue en false:** publicar siempre lo aprobás vos |
+
+**Fotos sueltas desde la web:** "Ordenar fotos sueltas" pide confirmar el costo. Después la IA
+arma un plan con miniaturas y, recién si lo aprobás, mueve las fotos a una carpeta por producto.
+
 ### Monitoreo de publicaciones
 
 Una vez publicado, el sistema sigue cada publicación sin gastar IA (solo lee la API de Mercado
@@ -396,6 +418,7 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli revisar --lote` | Aprueba juntas las publicaciones sin pendientes ni avisos |
 | `meli serve` | Panel web con todas las funciones (también desde el celular) y login desde el navegador. Imprime un link secreto; el callback nunca reemplaza una cuenta ya vinculada |
 | `meli web pin` / `meli web revocar` | PIN para entrar al panel desde el celular / cerrar todas las sesiones |
+| `meli vigilar` | Detección automática en la terminal: novedades cada pocos minutos y monitoreo (Ctrl+C para salir) |
 | `meli monitor` | Revisa las publicaciones ahora (gratis): alertas y propuestas de precio |
 | `meli monitor adoptar` / `precios` / `limites` / `stock` / `preguntas` / `visto` | Sumar las que ya tenías, aprobar precios, límites, sumar stock, responder, marcar alertas vistas |
 | `meli drive connect` / `sync` / `status` / `disconnect` | Fotos desde una carpeta de Google Drive (solo lectura) |

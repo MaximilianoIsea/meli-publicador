@@ -19,8 +19,8 @@ from meli.db.models import Job, JobStatus, utcnow
 
 log = logging.getLogger(__name__)
 
-# kind -> función(product_id, params, avance) -> líneas de resultado
-Handler = Callable[[int | None, dict, Callable[[str], None]], list[str]]
+# kind -> función(product_id, params, avance) -> líneas de resultado, o (líneas, resultado estructurado)
+Handler = Callable[[int | None, dict, Callable[[str], None]], list[str] | tuple[list[str], dict]]
 
 KIND_LABELS = {
     "procesar": "Procesar fotos nuevas",
@@ -29,6 +29,8 @@ KIND_LABELS = {
     "preparar": "Preparar publicación",
     "drive": "Bajar fotos de Google Drive",
     "monitorear": "Revisar publicaciones",
+    "detectar": "Buscar fotos y carpetas nuevas",
+    "ordenar": "Agrupar fotos sueltas por producto",
 }
 
 
@@ -80,8 +82,11 @@ class JobQueue:
             with self._sessions.begin() as session:
                 session.get(Job, job_id).progress = text
 
+        output = None
         try:
             lines = self._handlers[kind](product_id, params, progress)
+            if isinstance(lines, tuple):
+                lines, output = lines
             status, error = JobStatus.DONE, None
         except Exception as exc:  # la tarea falla sola, el worker sigue
             log.warning("job_failed", extra={"job_id": job_id, "kind": kind, "error": type(exc).__name__})
@@ -89,6 +94,7 @@ class JobQueue:
         with self._sessions.begin() as session:
             job = session.get(Job, job_id)
             job.status, job.error, job.result, job.finished_at = status, error, lines, utcnow()
+            job.output = output
         return job_id
 
     def schedule(self, kind: str, every_minutes: int) -> None:

@@ -182,3 +182,41 @@ class PhotoOrganizer:
         lines = [f"{stamp}  {m.source.relative_to(self._root)} -> {m.destination.relative_to(self._root)}" for m in moves]
         with open(self._root / HISTORY_FILE, "a", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
+
+
+def plan_to_dict(plan: OrganizePlan, root: Path) -> dict:
+    """Para guardar el plan y aplicarlo después de que el vendedor lo apruebe (web)."""
+    def rel(path: Path) -> str:
+        return str(path.relative_to(root))
+
+    return {
+        "source": rel(plan.source) if plan.source != root else "",
+        "groups": [{"folder": g.folder, "files": [rel(f) for f in g.files], "description": g.description,
+                    "quantity": g.quantity, "confidence": g.confidence, "reasoning": g.reasoning,
+                    "existing_product_id": g.existing_product_id} for g in plan.groups],
+        "to_review": [[rel(f), reason] for f, reason in plan.to_review],
+    }
+
+
+def plan_from_dict(data: dict, root: Path) -> OrganizePlan:
+    """Reconstruye el plan aprobado. Solo rutas dentro de la carpeta de productos y que sigan existiendo."""
+    base = root.resolve()
+
+    def safe(rel: str) -> Path | None:
+        path = (base / rel).resolve()
+        return path if base in path.parents and path.is_file() else None
+
+    def safe_folder(name: str) -> str | None:
+        target = (base / name).resolve()
+        return name if target.parent == base and not name.startswith((".", "_")) else None
+
+    groups = []
+    for g in data.get("groups", []):
+        files = [p for p in (safe(f) for f in g["files"]) if p]
+        folder = safe_folder(g["folder"])
+        if files and folder:
+            groups.append(PlannedGroup(folder, files, g["description"], g["quantity"], g["confidence"], g["reasoning"],
+                                       g.get("existing_product_id")))
+    to_review = [(p, reason) for p, reason in ((safe(f), r) for f, r in data.get("to_review", [])) if p]
+    source = (base / data["source"]).resolve() if data.get("source") else base
+    return OrganizePlan(source if base == source or base in source.parents else base, groups, to_review)

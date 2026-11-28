@@ -39,6 +39,7 @@ from meli.db.models import (
     ListingStatus,
     MonitorAlert,
     MonitoredItem,
+    Notification,
     PriceProposal,
     PriceRecommendation,
     Product,
@@ -46,6 +47,7 @@ from meli.db.models import (
     ProposalStatus,
 )
 from meli.monitor.service import MonitorError
+from meli.orchestrator.detector import loose_photos
 from meli.errors import MeliAPIError, MeliError
 from meli.ingest.images import MELI_MAX_BYTES
 from meli.ingest.naming import slugify
@@ -75,7 +77,7 @@ _TEXT_USAGE = Usage(input_tokens=2500, output_tokens=800)
 
 def create_app(services: Services | None = None, login_secret: str | None = None,
                listing_factory=None, workflow_factory=None, fee_factory=None, catalog_factory=None,
-               queue_factory=None, monitor_factory=None, start_worker: bool | None = None) -> FastAPI:
+               queue_factory=None, monitor_factory=None, organizer_factory=None, start_worker: bool | None = None) -> FastAPI:
     secret = login_secret or os.environ.get(LOGIN_SECRET_ENV) or secrets.token_urlsafe(24)
 
     @asynccontextmanager
@@ -284,10 +286,14 @@ def create_app(services: Services | None = None, login_secret: str | None = None
                 price = (listing.price if listing and listing.price else None) or (rec.recommended_price if rec else None)
                 cards.append({"product": p, "cover": pages.cover_url(p), "next": text, "cta": cta, "primary": primary,
                               "price": price, "href": target if target.startswith("/") else f"/producto/{p.id}"})
+            notices = session.scalars(select(Notification).where(Notification.seen.is_(False))
+                                      .order_by(Notification.id.desc()).limit(15)).all()
+            monitor_alerts = len(session.scalars(select(MonitorAlert.id).where(MonitorAlert.seen.is_(False))).all())
+            box = pages.notices_box(notices, monitor_alerts, len(loose_photos(settings.products_dir)), csrf(request))
         spend_today = spent(svc(request).sessions, today_start()).total
         cap = f" de US$ {settings.ai_daily_budget_usd:.2f}" if settings.ai_daily_budget_usd > 0 else ""
         return render("Productos", pages.home(cards, csrf(request), bool(settings.drive_folder_id),
-                                              f"IA hoy: US$ {spend_today:.2f}{cap}"))
+                                              f"IA hoy: US$ {spend_today:.2f}{cap}", box))
 
     @app.get("/producto/{product_id}", response_class=HTMLResponse)
     def panel_product(request: Request, product_id: int):
@@ -334,6 +340,10 @@ def create_app(services: Services | None = None, login_secret: str | None = None
     def estimate_for(kind: str, product_id: int | None) -> float:
         workflow = tools(app)["workflow"]
         sessions = svc(app).sessions
+        if kind == "ordenar":
+            settings = svc(app).settings
+            count = len(loose_photos(settings.products_dir))
+            return Usage(input_tokens=1300 * count + 1500, output_tokens=1200).cost(settings.vision_model)
         if kind == "procesar":
             from meli.services import build_scanner
 
@@ -385,6 +395,60 @@ def create_app(services: Services | None = None, login_secret: str | None = None
     @app.post("/tareas/procesar", response_class=HTMLResponse)
     async def panel_process(request: Request):
         return await launch(request, "procesar", None, "/", "Escanear carpetas, analizar fotos nuevas, identificar y preguntar")
+
+    @app.post("/tareas/ordenar", response_class=HTMLResponse)
+    async def panel_organize(request: Request):
+        return await launch(request, "ordenar", None, "/", "La IA agrupa las fotos sueltas por producto (todavía no se mueve nada)")
+
+    @app.post("/tareas/detectar")
+    async def panel_detect(request: Request):
+        await form(request)
+        tools(request)["queue"].enqueue("detectar")
+        return RedirectResponse("/tareas", status_code=303)
+
+    @app.post("/novedades/visto")
+    async def panel_notices_seen(request: Request):
+        await form(request)
+        with svc(request).sessions.begin() as session:
+            for n in session.scalars(select(Notification).where(Notification.seen.is_(False))):
+                n.seen = True
+        return RedirectResponse("/", status_code=303)
+
+    @app.get("/ordenar/{job_id}", response_class=HTMLResponse)
+    def panel_organize_plan(request: Request, job_id: int):
+        with svc(request).sessions() as session:
+            job = session.get(Job, job_id)
+            if job is None or job.kind != "ordenar":
+                raise HTTPException(404)
+            if job.output is None:
+                return render("Ordenar", f'<div class="card">{escape(" ".join(job.result) or "El plan todavía no está listo.")}</div>'
+                                         '<p><a href="/tareas">Ver tareas</a></p>')
+            return render("Ordenar", pages.organize_plan(job_id, job.output, csrf(request)))
+
+    @app.post("/ordenar/{job_id}/aplicar", response_class=HTMLResponse)
+    async def panel_organize_apply(request: Request, job_id: int):
+        await form(request)
+        from meli.ingest.organizer import plan_from_dict
+        from meli.services import build_organizer, build_scanner
+
+        settings = svc(request).settings
+        with svc(request).sessions.begin() as session:
+            job = session.get(Job, job_id)
+            if job is None or job.kind != "ordenar" or not job.output:
+                raise HTTPException(404)
+            data, job.output = job.output, None  # un plan se aplica una sola vez
+        plan = plan_from_dict(data, settings.products_dir)
+        moves = (organizer_factory or build_organizer)(settings).apply(plan)
+        build_scanner(settings, svc(request).sessions).scan()
+        return render("Ordenar", f'<h1 class="ok">Listo: {len(moves)} foto(s) movidas</h1>'
+                                 '<p>Las carpetas nuevas aparecen como productos para analizar.</p><p><a href="/">Ver productos</a></p>')
+
+    @app.get("/suelta/{filename}")
+    def panel_loose_photo(request: Request, filename: str):
+        match = next((f for f in loose_photos(svc(request).settings.products_dir) if f.name == filename), None)
+        if match is None:
+            raise HTTPException(404)
+        return FileResponse(match, headers={"Cache-Control": "private, max-age=600"})
 
     @app.post("/tareas/drive")
     async def panel_drive(request: Request):

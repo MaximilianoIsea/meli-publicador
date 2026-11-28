@@ -404,6 +404,28 @@ Reglas de la descripción (description):
   estética inspirada en Mercado Libre sin su logo ni su nombre.
 - **Pruebas:** recorrido en navegador con Playwright en tamaño celular, en el CI solo en `main`.
 
+### Detección automática (Fase 7)
+
+- **Detector** (`orchestrator/detector.py`), cada vuelta gratis:
+  - Drive (si está conectado; si falla, avisa y sigue con lo local);
+  - fotos sueltas;
+  - escaneo incremental (respeta lo que se está copiando);
+  - avisos en `notifications`, con clave única para no repetirlos.
+- **Corre como tarea programada** `detectar` dentro de `meli serve` (`DETECT_INTERVAL_MINUTES`) o
+  con `meli vigilar`, que usa el mismo worker en primer plano.
+- **Cadena automática opcional,** cada paso dentro del tope diario (si no alcanza, se pausa con
+  un aviso):
+  - `AUTO_ANALYZE` encola el análisis;
+  - `AUTO_RESEARCH` investiga después del análisis si no falta información;
+  - `AUTO_PREPARE` arma la publicación después del precio.
+
+  `AUTO_PUBLISH` sigue en false.
+- **Orden de fotos sueltas desde la web:**
+  - la tarea paga `ordenar` guarda el plan en `jobs.output` sin mover nada;
+  - el vendedor lo ve con miniaturas (`/suelta/{nombre}`, solo fotos sueltas reales) y lo aplica
+    una sola vez;
+  - `plan_from_dict` descarta rutas fuera de `productos/` y archivos que ya no están.
+
 ### Monitor (sin LLM)
 
 - **Qué se monitorea:**

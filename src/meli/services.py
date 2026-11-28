@@ -225,7 +225,7 @@ def build_workflow(services: Services, client: anthropic.Anthropic | None = None
 
 def build_job_queue(services: Services, workflow=None):
     """Cola de tareas de la web con los mismos servicios que la terminal."""
-    from meli.orchestrator.jobs import JobQueue
+    from meli.orchestrator.jobs import KIND_LABELS, JobQueue
     from meli.orchestrator.questions import QuestionPlanner
 
     settings = services.settings
@@ -240,15 +240,41 @@ def build_job_queue(services: Services, workflow=None):
     def reflow_lines(product_id: int) -> list[str]:
         return workflow.reflow(product_id).steps
 
+    from meli.orchestrator.spending import average_vision_cost, check_budget
+
+    def budget_allows(estimate: float) -> tuple[bool, str]:
+        check = check_budget(services.sessions, settings.ai_daily_budget_usd, estimate)
+        return (not check.over, f"Procesamiento automático en pausa: {check.message()} Lanzalo a mano si querés superar el tope.")
+
+    def chain(kind: str, product_id: int, estimate: float) -> list[str]:
+        """Paso siguiente automático (AUTO_RESEARCH / AUTO_PREPARE), siempre dentro del tope diario."""
+        allowed, reason = budget_allows(estimate)
+        if not allowed:
+            return [reason]
+        queue.enqueue(kind, product_id, {"auto": True}, estimate)
+        return [f"Siguiente paso automático: {KIND_LABELS[kind].lower()} (≈ US$ {estimate:.2f})."]
+
     def analizar(product_id, params, progress):
         progress("Analizando las fotos con IA...")
         report = need(analyzer, "analizar fotos").analyze(product_id)
-        return [report.message or f"Fotos analizadas: {report.status}."] + reflow_lines(product_id)
+        lines = [report.message or f"Fotos analizadas: {report.status}."] + reflow_lines(product_id)
+        pricer = workflow._pricer
+        if settings.auto_research and pricer is not None and product_id in pricer.pending_ids():
+            cost = pricer.estimated_research_cost() if pricer.needs_research(product_id) else 0.0
+            lines += chain("investigar", product_id, cost)
+        return lines
 
     def investigar(product_id, params, progress):
         progress("Buscando precios en la web y en Mercado Libre...")
         report = need(workflow._pricer, "investigar precios").price(product_id, fresh=bool(params.get("fresh")))
-        return [report.message or "Precio calculado."] + reflow_lines(product_id)
+        lines = [report.message or "Precio calculado."] + reflow_lines(product_id)
+        if settings.auto_prepare and report.price:
+            texts = workflow._listings.needs_texts(product_id)
+            from meli.pricing.api_costs import Usage
+
+            cost = Usage(2500, 800).cost(settings.listing_model or settings.vision_model) if texts else 0.0
+            lines += chain("preparar", product_id, cost)
+        return lines
 
     def preparar(product_id, params, progress):
         progress("Redactando y validando con Mercado Libre...")
@@ -292,9 +318,54 @@ def build_job_queue(services: Services, workflow=None):
                          f"Propuestas de precio: {len(report.proposals)}."]
                 + [f"Precio ajustado: {a}" for a in report.applied] + report.errors)
 
+    def detectar(product_id, params, progress):
+        from meli.orchestrator.detector import Detector
+
+        progress("Buscando fotos y carpetas nuevas...")
+        drive_sync = None
+        if settings.drive_folder_id:
+            from meli.cli_drive import sync_quiet
+
+            drive_sync = lambda: sync_quiet(settings)  # noqa: E731
+
+        def enqueue_analysis(ids: list[int]) -> tuple[bool, str]:
+            cost = average_vision_cost(services.sessions)
+            allowed, reason = budget_allows(cost * len(ids))
+            if allowed:
+                for pid in ids:
+                    queue.enqueue("analizar", pid, {"auto": True}, cost)
+            return allowed, reason
+
+        detector = Detector(services.sessions, settings.products_dir, build_scanner(settings, services.sessions),
+                            drive_sync=drive_sync,
+                            enqueue_analysis=enqueue_analysis if settings.auto_analyze and analyzer else None,
+                            analysis_cost=lambda: average_vision_cost(services.sessions))
+        report = detector.run()
+        lines = report.notices or ["Sin novedades."]
+        if report.queued:
+            lines.append(f"Se analizan solos: {', '.join(report.queued)}.")
+        return lines
+
+    def ordenar(product_id, params, progress):
+        from meli.ingest.organizer import plan_to_dict
+        from meli.orchestrator.related import existing_products
+
+        progress("La IA está agrupando las fotos sueltas por producto...")
+        organizer = build_organizer(settings)
+        with services.sessions() as session:
+            existing = existing_products(session, settings.products_dir)
+        plan = organizer.plan(settings.products_dir, existing)
+        if plan.is_empty:
+            return ["No había fotos sueltas para ordenar."], None
+        total = sum(len(g.files) for g in plan.groups) + len(plan.to_review)
+        lines = [f"Plan: {len(plan.groups)} producto(s) en {total} foto(s). Revisalo y aplicalo para mover las fotos."]
+        return lines, plan_to_dict(plan, settings.products_dir)
+
     queue = JobQueue(services.sessions, {"analizar": analizar, "investigar": investigar, "preparar": preparar,
-                                         "procesar": procesar, "drive": drive, "monitorear": monitorear})
+                                         "procesar": procesar, "drive": drive, "monitorear": monitorear,
+                                         "detectar": detectar, "ordenar": ordenar})
     queue.schedule("monitorear", settings.monitor_interval_minutes)
+    queue.schedule("detectar", settings.detect_interval_minutes)
     return queue
 
 

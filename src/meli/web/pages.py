@@ -148,8 +148,41 @@ def guide() -> str:
 <li>Revisala y publicala.</li></ol></div>"""
 
 
-def home(cards: list[dict], csrf: str, drive_ready: bool, spend_line: str) -> str:
-    actions = f"""<div class="card row"><form method="post" action="/tareas/procesar">{hidden(csrf)}<button>Procesar fotos nuevas</button></form>
+def notices_box(notices: list, monitor_alerts: int, loose: int, csrf: str) -> str:
+    def text(n) -> str:
+        return f'<a href="{e(n.link)}">{e(n.message)}</a>' if n.link else e(n.message)
+
+    items = "".join(f'<li>{text(n)} <span class="muted">{e(n.created_at.strftime("%d/%m %H:%M"))}</span></li>'
+                    for n in notices)
+    monitor = (f'<li><a href="/monitoreo">{monitor_alerts} alerta(s) de tus publicaciones →</a></li>' if monitor_alerts else "")
+    organize = (f'<form method="post" action="/tareas/ordenar">{hidden(csrf)}<button>Ordenar {loose} foto(s) sueltas</button></form>'
+                if loose else "")
+    if not (items or monitor or organize):
+        return ""
+    seen = (f'<form method="post" action="/novedades/visto">{hidden(csrf)}<button class="secondary">Marcar como vistas</button></form>'
+            if items else "")
+    return f'<div class="card flash"><h2>Novedades</h2><ul>{items}{monitor}</ul><div class="row">{organize}{seen}</div></div>'
+
+
+def organize_plan(job_id: int, plan: dict, csrf: str) -> str:
+    groups = []
+    for g in plan.get("groups", []):
+        thumbs = "".join(f'<img class="thumb" src="/suelta/{e(f)}" alt="{e(f)}" loading="lazy">' for f in g["files"])
+        target = (f"sumar al producto #{g['existing_product_id']} ({e(g['folder'])})" if g.get("existing_product_id")
+                  else f"carpeta nueva {e(g['folder'])}/")
+        units = f" · {g['quantity']} unidades" if g["quantity"] > 1 else ""
+        groups.append(f'<div class="card"><strong>{target}</strong><div class="muted">{e(g["description"])}{units}</div>'
+                      f'<div class="row" style="margin-top:8px">{thumbs}</div></div>')
+    review = "".join(f'<li><img class="thumb" src="/suelta/{e(f)}" alt=""> {e(f)}: {e(r)}</li>' for f, r in plan.get("to_review", []))
+    review_box = f'<div class="card"><h2>Para que las ubiques vos (van a _revisar/)</h2><ul>{review}</ul></div>' if review else ""
+    return f"""<h1>Plan para ordenar las fotos</h1><p class="muted">Todavía no se movió nada.</p>{"".join(groups)}{review_box}
+<div class="row"><form method="post" action="/ordenar/{job_id}/aplicar">{hidden(csrf)}<button>Mover las fotos así</button></form>
+<a class="btn secondary" href="/">No, dejarlas como están</a></div>"""
+
+
+def home(cards: list[dict], csrf: str, drive_ready: bool, spend_line: str, notices_html: str = "") -> str:
+    actions = f"""{notices_html}<div class="card row"><form method="post" action="/tareas/procesar">{hidden(csrf)}<button>Procesar fotos nuevas</button></form>
+<form method="post" action="/tareas/detectar">{hidden(csrf)}<button class="secondary">Buscar novedades</button></form>
 {f'<form method="post" action="/tareas/drive">{hidden(csrf)}<button class="secondary">Bajar de Google Drive</button></form>' if drive_ready else ""}
 <a class="btn secondary" href="/agregar">Agregar producto</a><span class="muted grow" style="text-align:right">{e(spend_line)}</span></div>"""
     if not cards:
@@ -243,6 +276,8 @@ def jobs_rows(jobs: list[Job]) -> str:
     for j in jobs:
         label, cls = JOB_STATUS.get(j.status, (j.status, ""))
         product = f'<a href="/producto/{j.product_id}">#{j.product_id}</a>' if j.product_id else ""
+        if j.kind == "ordenar" and j.output:
+            product = f'<a href="/ordenar/{j.id}">ver el plan →</a>'
         detail = e(j.progress) if j.status in (JobStatus.PENDING, JobStatus.RUNNING) else (
             e(j.error) if j.error else "<br>".join(e(line) for line in j.result))
         rows.append(f'<tr><td>{e(KIND_LABELS.get(j.kind, j.kind))} {product}</td><td>{chip(label, cls)}</td>'

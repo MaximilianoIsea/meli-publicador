@@ -7,7 +7,7 @@ from pathlib import Path
 
 import typer
 
-from meli import cli_listing, cli_products
+from meli import cli_listing, cli_products, cli_watch
 from meli.cli_drive import drive_app
 from meli.cli_web import web_app
 from meli.cli_monitor import monitor_app
@@ -32,6 +32,7 @@ app.add_typer(web_app, name="web")
 app.add_typer(monitor_app, name="monitor")
 cli_products.register(app)
 cli_listing.register(app)
+cli_watch.register(app)
 
 
 def _services() -> Services:

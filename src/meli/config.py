@@ -79,6 +79,12 @@ class Settings(BaseSettings):
     listing_local_pick_up: bool = False
     listing_sku_prefix: str = "MELIPUB"  # SKU = prefijo-número de producto: evita publicar dos veces
     ai_daily_budget_usd: float = 3.0  # tope diario de gasto de IA; superarlo pide confirmación extra (0 = sin tope)
+    # Fase 7: detección automática de fotos y carpetas nuevas
+    detect_interval_minutes: int = 5  # cada cuánto busca novedades `meli serve` (0 = solo a mano); es gratis
+    auto_analyze: bool = False  # analizar con IA lo nuevo sin preguntar (dentro del tope diario)
+    auto_research: bool = False  # investigar el precio cuando no falta información (dentro del tope diario)
+    auto_prepare: bool = False  # armar la publicación cuando hay precio (dentro del tope diario)
+
     # Fase 6: monitoreo
     monitor_interval_minutes: int = 60  # cada cuánto revisa `meli serve` (0 = solo a mano)
     monitor_market_alert_pct: float = 10.0  # alerta si la referencia del mercado se aleja más que esto

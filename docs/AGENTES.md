@@ -643,10 +643,30 @@ oficial y reglas en código (documentación consultada y endpoints probados con 
 - **Frecuencia:** cada `MONITOR_INTERVAL_MINUTES` dentro de `meli serve`, y a mano con `meli monitor`.
 - **Sin webhooks:** las notificaciones de ML necesitan una URL pública; se consulta periódicamente.
 
-## 9. Pendiente
+## 9. Detección automática (Fase 7)
 
-- **Fase 7, detección automática de carpetas nuevas:** el escaneo ya es incremental; falta
-  dispararlo solo.
+- **Detector** (`orchestrator/detector.py`), cada vuelta gratis:
+  - Drive (si está conectado; si falla, avisa y sigue con lo local);
+  - fotos sueltas;
+  - escaneo incremental (respeta lo que se está copiando);
+  - avisos en `notifications`, con clave única para no repetirlos.
+- **Corre como tarea programada** `detectar` dentro de `meli serve` (`DETECT_INTERVAL_MINUTES`) o
+  con `meli vigilar`, que usa el mismo worker en primer plano.
+- **Cadena automática opcional,** cada paso dentro del tope diario (si no alcanza, se pausa con
+  un aviso):
+  - `AUTO_ANALYZE` encola el análisis;
+  - `AUTO_RESEARCH` investiga después del análisis si no falta información;
+  - `AUTO_PREPARE` arma la publicación después del precio.
+
+  `AUTO_PUBLISH` sigue en false.
+- **Orden de fotos sueltas desde la web:**
+  - la tarea paga `ordenar` guarda el plan en `jobs.output` sin mover nada;
+  - el vendedor lo ve con miniaturas (`/suelta/{nombre}`, solo fotos sueltas reales) y lo aplica
+    una sola vez;
+  - `plan_from_dict` descarta rutas fuera de `productos/` y archivos que ya no están.
+
+## 10. Pendiente
+
 - **Respuestas a preguntas sugeridas por la IA,** con los datos verificados de la publicación y
   aprobación humana.
 
