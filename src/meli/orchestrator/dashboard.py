@@ -22,6 +22,7 @@ from meli.db.models import (
     PriceRecommendation,
     Product,
     ProductStatus,
+    QuestionDraft,
     VisionAnalysis,
 )
 from meli.db.session import as_utc
@@ -36,7 +37,7 @@ STAGES = (
     ("Borrador", (ProductStatus.DRAFT,)),
     ("Publicado", (ProductStatus.PUBLISHED,)),
 )
-SPEND_KINDS = (("fotos", "Análisis de fotos"), ("precios", "Investigación de precios"), ("textos", "Redacción"))
+SPEND_KINDS = (("fotos", "Análisis de fotos"), ("precios", "Investigación de precios"), ("textos", "Textos y respuestas"))
 
 
 def local_day(moment: datetime) -> date:
@@ -150,6 +151,8 @@ def build(sessions: sessionmaker[Session], days: int, budget: float = 0.0, today
                                                      r.cache_write_tokens or 0, r.web_searches or 0).cost(r.model or ""))
         for l in session.scalars(select(Listing).where(Listing.input_tokens.is_not(None))):
             add_spend(l.created_at, "textos", Usage(l.input_tokens or 0, l.output_tokens or 0).cost(l.model or ""))
+        for q in session.scalars(select(QuestionDraft).where(QuestionDraft.input_tokens.is_not(None))):
+            add_spend(q.created_at, "textos", Usage(q.input_tokens or 0, q.output_tokens or 0).cost(q.model or ""))
 
         counts: dict[str, int] = defaultdict(int)
         for status in session.scalars(select(Product.status)):

@@ -377,6 +377,13 @@ Libre): estado, precio, referencia del mercado, visitas, ventas, stock, pregunta
   - **Con la automatización de precios de Mercado Libre activa,** no se toca.
 - **Stock y preguntas:** `./meli monitor stock <publicación> <cantidad>` suma unidades y
   `./meli monitor preguntas` te deja responder; las dos cosas también se hacen desde la web.
+- **Respuestas sugeridas por la IA:** en cada pregunta, "Sugerir respuesta con IA" (≈ un centavo)
+  arma un borrador con los datos reales de la publicación y tus respuestas anteriores.
+  - Si falta un dato, no lo inventa: lo deja `[entre corchetes]` y te dice qué falta.
+  - Antes de enviar se revisa que no tenga datos de contacto ni links (Mercado Libre bloquea esas
+    respuestas) ni un `[dato]` sin completar.
+  - **La enviás siempre vos.** Con `AUTO_SUGGEST_ANSWERS=true`, el borrador se prepara solo cuando
+    llega una pregunta y aparece en Novedades.
 
 ### Fotos desde Google Drive
 

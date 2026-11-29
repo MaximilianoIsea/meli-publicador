@@ -563,12 +563,26 @@ def monitor_page(rows: list[dict], alerts: list[tuple], proposals: list[tuple], 
     return head + alert_box + props + '<h2>Publicaciones</h2><div class="grid cards">' + body + "</div>"
 
 
-def questions_page(title: str, item_id: str, questions: list[dict], csrf: str) -> str:
-    items = "".join(f"""<div class="card"><p><strong>Pregunta:</strong> {e(q.get("text"))}</p>
-<form method="post" action="/monitoreo/preguntas/{int(q["id"])}/responder">{hidden(csrf, item=item_id)}
-<textarea name="text" style="min-height:90px" maxlength="2000" required></textarea><p><button>Responder</button></p></form></div>"""
-                    for q in questions)
-    return f'<h1 class="wrap">Preguntas · {e(title)}</h1>' + (items or '<div class="card">No hay preguntas sin responder.</div>')
+def questions_page(title: str, item_id: str, questions: list[dict], csrf: str, drafts: dict | None = None,
+                   cost: float = 0.0, error: str = "", texts: dict | None = None) -> str:
+    drafts, texts = drafts or {}, texts or {}
+    cards = []
+    for q in questions:
+        qid = int(q["id"])
+        draft = drafts.get(qid)
+        value = texts.get(qid) or (draft.draft if draft else "")
+        notes = "".join(f'<li class="warn">{e(w)}</li>' for w in (draft.warnings if draft else []))
+        hint = (f'<p class="muted">Sugerida por la IA con los datos de la publicación: revisala antes de enviarla.</p>'
+                f'{f"<ul>{notes}</ul>" if notes else ""}' if draft else "")
+        suggest = (f'<form method="post" action="/monitoreo/preguntas/{qid}/sugerir">{hidden(csrf, item=item_id)}'
+                   f'<button class="secondary">{"Sugerir otra" if draft else "Sugerir respuesta con IA"} (≈ US$ {cost:.2f})</button></form>')
+        cards.append(f"""<div class="card"><p><strong>Pregunta:</strong> {e(q.get("text"))}</p>{hint}
+<form method="post" action="/monitoreo/preguntas/{qid}/responder">{hidden(csrf, item=item_id)}
+<textarea name="text" style="min-height:110px" maxlength="2000" required>{e(value)}</textarea>
+<div class="row"><button>Enviar respuesta</button></div></form>{suggest}</div>""")
+    warn = f'<div class="card bad">{e(error)}</div>' if error else ""
+    return (f'<h1 class="wrap">Preguntas · {e(title)}</h1>{warn}'
+            + ("".join(cards) or '<div class="card">No hay preguntas sin responder.</div>'))
 
 
 # --- Fase 10: dashboard ----------------------------------------------------------

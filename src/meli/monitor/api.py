@@ -91,6 +91,15 @@ class MonitorAPI:
         body = self._meli.get("/questions/search", params={"item": item_id, "status": "UNANSWERED", "api_version": 4})
         return list(body.get("questions") or [])
 
+    def item_description(self, item_id: str) -> str:
+        body = _optional(lambda: self._meli.get(f"/items/{item_id}/description")) or {}
+        return body.get("plain_text") or ""
+
+    def answered_questions(self, item_id: str, limit: int = 10) -> list[dict]:
+        body = self._meli.get("/questions/search", params={"item": item_id, "status": "ANSWERED", "api_version": 4})
+        questions = sorted(body.get("questions") or [], key=lambda q: q.get("date_created") or "", reverse=True)
+        return questions[:limit]
+
     def multi_origin(self) -> bool:
         return "warehouse_management" in (self.me().get("tags") or [])
 

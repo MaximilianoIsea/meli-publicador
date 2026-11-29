@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     # Ajuste automático máximo por vez (solo con PRICE_AUTO_UPDATE): mayor que la alerta, que salta desde el 10 %
     monitor_max_auto_change_pct: float = 20.0
     monitor_no_visits_days: int = 14  # aviso si una publicación de más de N días no tuvo visitas en 30 días
+    # Respuestas sugeridas a preguntas de compradores (siempre las envía el vendedor)
+    answer_model: str = ""  # vacío = el mismo modelo que la visión
+    answer_effort: str = "low"
+    auto_suggest_answers: bool = False  # sugerir al llegar preguntas nuevas (dentro del tope diario)
     auto_publish: bool = False
     price_auto_update: bool = False
     log_level: str = "INFO"

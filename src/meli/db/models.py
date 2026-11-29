@@ -513,3 +513,23 @@ class Notification(Base):
     product_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     seen: Mapped[bool] = mapped_column(default=False)
+
+
+class QuestionDraft(Base):
+    """Respuesta sugerida por la IA a una pregunta de un comprador (la envía siempre el vendedor)."""
+
+    __tablename__ = "question_drafts"
+
+    question_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    item_id: Mapped[str] = mapped_column(String(32), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    draft: Mapped[str] = mapped_column(Text)
+    answerable: Mapped[bool] = mapped_column(default=True)
+    missing: Mapped[str | None] = mapped_column(Text, nullable=True)
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), default="borrador")  # borrador / enviada
+    sent_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

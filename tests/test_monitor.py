@@ -211,7 +211,10 @@ def test_monitor_page_and_actions(sessions, root):  # noqa: F811
     m.check_all()
     services = SimpleNamespace(sessions=sessions, settings=settings_for(root))
     queue = JobQueue(sessions, {"monitorear": lambda pid, params, progress: ["ok"]})
+    from meli.monitor.answers import AnswerService
+
     app = create_app(services, login_secret="k", queue_factory=lambda s, w: queue, monitor_factory=lambda s: m,
+                     answers_factory=lambda s: AnswerService(sessions, api, None),
                      workflow_factory=lambda s: FakeWorkflow(), listing_factory=lambda s: SimpleNamespace(origin=""),
                      fee_factory=lambda s: None, catalog_factory=lambda s: None)
     with TestClient(app) as web:

@@ -77,7 +77,8 @@ _TEXT_USAGE = Usage(input_tokens=2500, output_tokens=800)
 
 def create_app(services: Services | None = None, login_secret: str | None = None,
                listing_factory=None, workflow_factory=None, fee_factory=None, catalog_factory=None,
-               queue_factory=None, monitor_factory=None, organizer_factory=None, start_worker: bool | None = None) -> FastAPI:
+               queue_factory=None, monitor_factory=None, organizer_factory=None, answers_factory=None,
+               start_worker: bool | None = None) -> FastAPI:
     secret = login_secret or os.environ.get(LOGIN_SECRET_ENV) or secrets.token_urlsafe(24)
 
     @asynccontextmanager
@@ -136,6 +137,20 @@ def create_app(services: Services | None = None, login_secret: str | None = None
                 from meli.services import build_monitor
                 state.monitor = build_monitor(state.services)
         return state.monitor
+
+    def answers_of(request: Request):
+        state = request.app.state
+        if not hasattr(state, "answers"):
+            if answers_factory:
+                state.answers = answers_factory(state.services)
+            else:
+                from meli.services import build_answer_service
+                state.answers = build_answer_service(state.services)
+        return state.answers
+
+    def answer_cost() -> float:
+        settings = svc(app).settings
+        return Usage(3000, 300).cost(getattr(settings, "answer_model", "") or settings.vision_model)
 
     def auth(request: Request) -> PanelAuth:
         return request.app.state.auth
@@ -806,24 +821,51 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             return render("Stock", f'<div class="card bad">{escape(str(exc))}</div><p><a href="/monitoreo">Volver</a></p>', 400)
         return render("Stock", f'<h1 class="ok">Stock actualizado: {total}</h1><p><a href="/monitoreo">Volver</a></p>')
 
-    @app.get("/monitoreo/{item_id}/preguntas", response_class=HTMLResponse)
-    def panel_questions(request: Request, item_id: str):
+    def questions_view(request: Request, item_id: str, error: str = "", texts: dict | None = None, status: int = 200):
         with svc(request).sessions() as session:
             item = session.get(MonitoredItem, item_id)
             if item is None:
                 raise HTTPException(404)
             title = item.title
         questions = monitor_of(request).questions(item_id)
-        return render("Preguntas", pages.questions_page(title, item_id, questions, csrf(request)))
+        return render("Preguntas", pages.questions_page(title, item_id, questions, csrf(request), answers_of(request).drafts(item_id),
+                                                        answer_cost(), error, texts), status)
+
+    @app.get("/monitoreo/{item_id}/preguntas", response_class=HTMLResponse)
+    def panel_questions(request: Request, item_id: str):
+        return questions_view(request, item_id)
+
+    @app.post("/monitoreo/preguntas/{question_id}/sugerir", response_class=HTMLResponse)
+    async def panel_suggest(request: Request, question_id: int):
+        data = await form(request)
+        item_id = first(data, "item")
+        settings = svc(request).settings
+        budget = check_budget(svc(request).sessions, settings.ai_daily_budget_usd, answer_cost())
+        if budget.over and first(data, "superar") != "1":
+            return render("Confirmar", pages.confirm_task("Respuesta sugerida", "Sugerir respuesta con IA", answer_cost(),
+                                                          budget.message(), True, f"/monitoreo/preguntas/{question_id}/sugerir",
+                                                          {"item": item_id}, csrf(request), f"/monitoreo/{item_id}/preguntas"))
+        from meli.monitor.answers import AnswerError
+
+        try:
+            answers_of(request).suggest(item_id, question_id)
+        except AnswerError as exc:
+            return questions_view(request, item_id, str(exc), status=400)
+        return RedirectResponse(f"/monitoreo/{item_id}/preguntas", status_code=303)
 
     @app.post("/monitoreo/preguntas/{question_id}/responder", response_class=HTMLResponse)
     async def panel_answer(request: Request, question_id: int):
         data = await form(request)
+        item_id, text = first(data, "item"), first(data, "text")
+        problems = answers_of(request).check(text)
+        if problems:  # lo que Mercado Libre bloquearía o un [dato] sin completar: no se envía
+            return questions_view(request, item_id, " ".join(problems), {question_id: text}, 400)
         try:
-            monitor_of(request).answer(question_id, first(data, "text"))
+            monitor_of(request).answer(question_id, text)
         except MonitorError as exc:
-            return render("Pregunta", f'<div class="card bad">{escape(str(exc))}</div>', 400)
-        return RedirectResponse(f"/monitoreo/{first(data, 'item')}/preguntas", status_code=303)
+            return questions_view(request, item_id, str(exc), {question_id: text}, 400)
+        answers_of(request).mark_sent(question_id, text)
+        return RedirectResponse(f"/monitoreo/{item_id}/preguntas", status_code=303)
 
     return app
 

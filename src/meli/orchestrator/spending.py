@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from meli.db.models import Listing, PriceRecommendation, VisionAnalysis
+from meli.db.models import Listing, PriceRecommendation, QuestionDraft, VisionAnalysis
 from meli.db.session import as_utc
 from meli.pricing.api_costs import Usage
 
@@ -41,6 +41,7 @@ def spent(sessions: sessionmaker[Session], since: datetime | None = None) -> Spe
         analyses = after(session.scalars(select(VisionAnalysis)))
         recs = [r for r in after(session.scalars(select(PriceRecommendation))) if not r.research_reused]
         listings = [l for l in after(session.scalars(select(Listing))) if l.input_tokens]
+        listings += [d for d in after(session.scalars(select(QuestionDraft))) if d.input_tokens]  # respuestas sugeridas
     return Spend(
         vision=sum(Usage(a.input_tokens or 0, a.output_tokens or 0).cost(a.model) for a in analyses),
         research=sum(Usage(r.input_tokens or 0, r.output_tokens or 0, r.cache_read_tokens or 0,

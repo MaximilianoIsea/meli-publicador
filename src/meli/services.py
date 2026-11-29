@@ -314,9 +314,42 @@ def build_job_queue(services: Services, workflow=None):
             lines.append(f"Se sumaron {len(adopted)} publicación(es) al monitoreo.")
         progress("Revisando publicaciones (gratis)...")
         report = monitor.check_all()
+        if settings.auto_suggest_answers:
+            lines += suggest_new_answers(progress)
         return (lines + [f"Revisadas: {report.checked}. Alertas nuevas: {len(report.alerts)}. "
                          f"Propuestas de precio: {len(report.proposals)}."]
                 + [f"Precio ajustado: {a}" for a in report.applied] + report.errors)
+
+    def suggest_new_answers(progress) -> list[str]:
+        """AUTO_SUGGEST_ANSWERS: borrador para cada pregunta nueva, dentro del tope diario. Se envía a mano."""
+        from meli.db.models import MonitoredItem, QuestionDraft
+        from meli.orchestrator.detector import notify
+        from meli.pricing.api_costs import Usage
+
+        answers = build_answer_service(services)
+        cost = Usage(3000, 300).cost(settings.answer_model or settings.vision_model)
+        made = []
+        with services.sessions() as session:
+            items = [(i.item_id, i.title) for i in session.query(MonitoredItem).filter_by(active=True)]
+        for item_id, title in items:
+            for q in answers._api.unanswered_questions(item_id):
+                with services.sessions() as session:
+                    if session.get(QuestionDraft, int(q["id"])):
+                        continue
+                allowed, reason = budget_allows(cost)
+                if not allowed:
+                    return made + [reason]
+                progress(f"Sugiriendo respuesta para {title}...")
+                try:
+                    answers.suggest(item_id, int(q["id"]))
+                except Exception as exc:  # una falla no corta el monitoreo
+                    made.append(f"No se pudo sugerir la respuesta ({exc}).")
+                    continue
+                with services.sessions.begin() as session:
+                    notify(session, f"respuesta:{q['id']}", "pregunta", f"Pregunta nueva en {title}: hay una respuesta "
+                           "sugerida para revisar y enviar.", f"/monitoreo/{item_id}/preguntas")
+                made.append(f"Respuesta sugerida para {title}.")
+        return made
 
     def detectar(product_id, params, progress):
         from meli.orchestrator.detector import Detector
@@ -377,3 +410,16 @@ def build_monitor(services: Services):
     return MonitorService(services.sessions, MonitorAPI(services.meli), alert_pct=settings.monitor_market_alert_pct,
                           band_pct=settings.monitor_price_band_pct, max_auto_change_pct=settings.monitor_max_auto_change_pct,
                           no_visits_days=settings.monitor_no_visits_days, auto_update=settings.price_auto_update)
+
+
+def build_answer_service(services: Services, client: anthropic.Anthropic | None = None):
+    from meli.agents.answers import AnswerAgent
+    from meli.monitor.api import MonitorAPI
+    from meli.monitor.answers import AnswerService
+
+    settings = services.settings
+    agent = None
+    if client is not None or has_anthropic_credentials(settings):
+        agent = AnswerAgent(client or _anthropic_client(settings), model=settings.answer_model or settings.vision_model,
+                            effort=settings.answer_effort)
+    return AnswerService(services.sessions, MonitorAPI(services.meli), agent)

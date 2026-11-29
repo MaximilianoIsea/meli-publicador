@@ -142,11 +142,18 @@ def stock(item_id: str, cantidad: int = typer.Argument(..., help="Unidades a sum
 
 @monitor_app.command("preguntas")
 def questions() -> None:
-    """Muestra las preguntas sin responder y te deja responderlas."""
-    with _linked_services(_settings(), "responder preguntas") as services:
+    """Muestra las preguntas sin responder y te deja responderlas (con una sugerencia de la IA si querés)."""
+    from meli.monitor.answers import AnswerError
+    from meli.pricing.api_costs import Usage
+    from meli.services import build_answer_service
+
+    settings = _settings()
+    with _linked_services(settings, "responder preguntas") as services:
         if services is None:
             return
         service = build_monitor(services)
+        answers = build_answer_service(services)
+        cost = Usage(3000, 300).cost(settings.answer_model or settings.vision_model)
         with services.sessions() as session:
             items = session.scalars(select(MonitoredItem).where(MonitoredItem.active.is_(True))).all()
         found = False
@@ -155,13 +162,33 @@ def questions() -> None:
                 found = True
                 typer.secho(f"\n{it.title}", bold=True)
                 typer.echo(f"  Pregunta: {q.get('text')}")
-                text = typer.prompt("  Tu respuesta (vacío = saltear)", default="").strip()
-                if text:
+                text = typer.prompt(f"  Tu respuesta (vacío = saltear, 'ia' = sugerir con IA ≈ US$ {cost:.2f})",
+                                    default="").strip()
+                if text.lower() == "ia":
                     try:
-                        service.answer(q["id"], text)
-                        typer.secho("  ✓ Respondida.", fg="green")
-                    except MonitorError as exc:
+                        suggestion = answers.suggest(it.item_id, int(q["id"]))
+                    except AnswerError as exc:
                         typer.secho(f"  {exc}", fg="red")
+                        continue
+                    typer.echo(f"  Sugerencia: {suggestion.draft}")
+                    for w in suggestion.warnings:
+                        typer.secho(f"  ! {w}", fg="yellow")
+                    text = typer.prompt("  Respuesta a enviar (Enter = la sugerencia, vacío con '-' = saltear)",
+                                        default=suggestion.draft).strip()
+                    if text == "-":
+                        continue
+                if not text:
+                    continue
+                problems = answers.check(text)
+                if problems:
+                    typer.secho("  No se envió: " + " ".join(problems), fg="red")
+                    continue
+                try:
+                    service.answer(q["id"], text)
+                    answers.mark_sent(int(q["id"]), text)
+                    typer.secho("  ✓ Respondida.", fg="green")
+                except MonitorError as exc:
+                    typer.secho(f"  {exc}", fg="red")
         if not found:
             typer.echo("No hay preguntas sin responder.")
 
