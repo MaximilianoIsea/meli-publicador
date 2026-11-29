@@ -28,6 +28,23 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 8-9. Monitoreo y actualización de precios (la "Fase 6" del plan de trabajo) | ✅ |
 | 10. Dashboard | ✅ |
 
+## Probar sin datos reales: `./meli demo`
+
+```bash
+./meli demo            # abre en http://127.0.0.1:8010/?k=demo (o con el PIN 123456)
+./meli demo --reiniciar  # empieza de cero
+```
+
+Levanta el sistema completo con **Mercado Libre y Claude simulados**, en una carpeta aparte
+(`data/demo/`).
+- **Qué trae:** fotos de ejemplo (tres productos y dos fotos sueltas, una con código de barras) y
+  una publicación "hecha a mano" para ver el monitoreo.
+- **Qué podés recorrer:** todo, desde la web, como con tu cuenta real: novedades, orden de fotos
+  sueltas, análisis, preguntas, precios, publicación, monitoreo con propuestas de precio,
+  respuestas sugeridas y dashboard.
+- **Qué no toca:** tu `.env`, tu base, tus fotos ni tu cuenta, y no gasta nada (los costos que
+  muestra son de ejemplo).
+
 ## Inicio rápido
 
 1. Creá una aplicación en <https://developers.mercadolibre.com.ar/devcenter>
@@ -439,6 +456,7 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli publicar <n>` | Retoma una publicación que se cortó (verifica por SKU) o reintenta la descripción |
 | `meli publicaciones` | Lista borradores, publicadas y rechazadas |
 | `meli revisar --lote` | Aprueba juntas las publicaciones sin pendientes ni avisos |
+| `meli demo [--reiniciar]` | Todo el sistema con Mercado Libre y Claude simulados, para probar sin datos reales ni gastos |
 | `meli serve` | Panel web con todas las funciones (también desde el celular) y login desde el navegador. Imprime un link secreto; el callback nunca reemplaza una cuenta ya vinculada |
 | `meli web pin` / `meli web revocar` | PIN para entrar al panel desde el celular / cerrar todas las sesiones |
 | `meli vigilar` | Detección automática en la terminal: novedades cada pocos minutos y monitoreo (Ctrl+C para salir) |

@@ -103,8 +103,11 @@ def evaluate(prev: Snap | None, cur: Snap, *, floor: float | None, ceiling: floa
                                                      f"({source}: {ars(reference)}; tu precio: {ars(cur.price)}).",
                                     {"reference": reference, "diff_pct": round(diff, 1)}))
             proposed = round_price(reference)
+            if floor is not None and proposed < floor <= reference:
+                proposed = round_price(reference + 1000)  # el redondeo a ...900 no puede sacarla de tus límites
             within = (floor is None or proposed >= floor) and (ceiling is None or proposed <= ceiling)
-            proposal = ProposalSpec(proposed, f"{source.capitalize()}: {ars(reference)} ({diff:+.0f} %).", source, within)
+            reason = f"{source[0].upper()}{source[1:]}: {ars(reference)} ({diff:+.0f} %)."
+            proposal = ProposalSpec(proposed, reason, source, within)
         if prev_reference and abs(reference - prev_reference) / prev_reference * 100 > alert_pct:
             move = (reference - prev_reference) / prev_reference * 100
             alerts.append(AlertSpec("mercado", INFO, f"El mercado se movió {move:+.0f} % desde la revisión anterior."))

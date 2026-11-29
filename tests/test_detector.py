@@ -77,7 +77,7 @@ def test_organize_plan_roundtrip_is_path_safe(tmp_path):
     data = plan_to_dict(plan, root)
     assert data["groups"][0]["files"] == ["a.jpg"]
     back = plan_from_dict(data, root)
-    assert back.groups[0].files == [a.resolve()] and back.to_review[0][0] == b.resolve()
+    assert back.groups[0].files == [a] and back.to_review[0][0] == b and back.source == root
     evil = {"groups": [{"folder": "../afuera", "files": ["../../etc/passwd", "a.jpg"], "description": "", "quantity": 1,
                         "confidence": 1, "reasoning": ""}], "to_review": [["../x.jpg", "r"]]}
     hacked = plan_from_dict(evil, root)
@@ -134,3 +134,17 @@ def test_loose_photos_ignore_folders_and_hidden(tmp_path):
     (tmp_path / ".oculta.jpg").write_bytes(b"x")
     (tmp_path / "notas.txt").write_text("hola")
     assert [p.name for p in loose_photos(tmp_path)] == ["x.jpg"]
+
+
+def test_organize_plan_applies_with_a_relative_products_folder(tmp_path, monkeypatch):
+    """Con la carpeta configurada como ruta relativa ("productos"), aplicar el plan guardado funciona."""
+    from meli.ingest.organizer import PhotoOrganizer
+
+    monkeypatch.chdir(tmp_path)
+    root = Path("productos")
+    a = photo(root / "a.jpg")
+    data = plan_to_dict(OrganizePlan(root, [PlannedGroup("taza", [a], "Taza", 1, 0.9, "")]), root)
+    organizer = PhotoOrganizer.__new__(PhotoOrganizer)
+    organizer._root = root
+    moves = organizer.apply(plan_from_dict(data, root))
+    assert len(moves) == 1 and (root / "taza" / "a.jpg").exists()

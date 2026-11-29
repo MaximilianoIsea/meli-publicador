@@ -80,6 +80,7 @@ class MonitorService:
 
     def adopt_account_items(self) -> list[str]:
         """Suma al monitoreo las publicaciones activas que ya tenías en la cuenta (creadas a mano)."""
+        self.register_published()  # primero las del sistema: si no, se adoptarían como "creadas a mano"
         adopted = []
         for item_id in self._api.account_items("active"):
             with self._sessions() as session:
@@ -242,7 +243,16 @@ class MonitorService:
             session.add(MonitorAlert(item_id=item_id, kind="precio", severity="info",
                                      message=f"Precio cambiado de {ars(expected)} a {ars(price)} ({origin})."))
         log.info("monitor_price_applied", extra={"item_id": item_id, "origin": origin})
+        if origin != "automatico":  # la revisión automática ya está en curso
+            self._refresh(item_id)
         return price
+
+    def _refresh(self, item_id: str) -> None:
+        """Revisión inmediata (gratis) para que el panel y el dashboard muestren el cambio enseguida."""
+        try:
+            self.check(item_id)
+        except MeliAPIError as exc:
+            log.info("monitor_refresh_failed", extra={"item_id": item_id, "status": exc.status_code})
 
     def reject(self, proposal_id: int, origin: str = "terminal") -> None:
         self._close(proposal_id, ProposalStatus.REJECTED, origin)
@@ -261,6 +271,7 @@ class MonitorService:
         with self._sessions.begin() as session:
             session.add(MonitorAlert(item_id=item_id, kind="stock", severity="info",
                                      message=f"Stock: {current} → {total} (sumaste {quantity})."))
+        self._refresh(item_id)
         return total
 
     def questions(self, item_id: str) -> list[dict]:

@@ -418,8 +418,10 @@ class ListingService:
         """Fotos propias, la mejor primero (sin avisos y la más nítida): es la portada."""
         limit = (category.get("settings") or {}).get("max_pictures_per_item") or 10
         usable = [img for img in product.images if img.usable]
-        cover = min(usable, key=lambda i: (bool(i.issues), -(i.sharpness or 0), i.filename), default=None)
-        return ([cover] + [i for i in usable if i is not cover])[:limit] if cover else []
+        # La foto del código de barras sirve para identificar, no para vender: nunca es la portada
+        cover = min(usable, key=lambda i: (bool(i.barcode), bool(i.issues), -(i.sharpness or 0), i.filename), default=None)
+        rest = sorted((i for i in usable if i is not cover), key=lambda i: (bool(i.barcode), i.filename))
+        return ([cover] + rest)[:limit] if cover else []
 
     def _upload_pictures(self, listing_id: int) -> None:
         with self._sessions() as session:

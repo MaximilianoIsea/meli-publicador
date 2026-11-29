@@ -733,6 +733,12 @@ Los agentes se prueban sin gastar llamadas reales:
 - **Casos de error:** rechazo, respuesta cortada, 401 y 429.
 - **Agentes falsos** (`FakeAgent`, `FakeGroupingAgent`) para probar la orquestación, la política,
   la normalización, los nombres, el movimiento de archivos y el CLI de punta a punta.
+- **Recorrido completo en el navegador** (`tests/test_e2e_demo.py`, con `E2E=1` y en el CI en
+  `main`):
+  - usa `meli demo` (`src/meli/demo/`): Mercado Libre simulado como un mercado en memoria con las
+    mismas rutas, y Claude simulado con respuestas que siguen los esquemas reales;
+  - corre todo el código real desde la web, de las fotos sueltas al dashboard;
+  - falla ante cualquier error 500 o de consola.
 - **Fase 5:** `FakeAPI` simula los endpoints de publicación (validate, fotos, ítem, descripción,
   SKU). Cubre: duplicados recuperados por SKU, la falta de respuesta que nunca vuelve a crear y el
   rechazo que vuelve a borrador. El panel web se prueba con `TestClient`: acceso, CSRF, escape de

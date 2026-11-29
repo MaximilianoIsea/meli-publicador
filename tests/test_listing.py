@@ -328,3 +328,18 @@ def test_one_click_condition_fix_reuses_research_and_texts(sessions, root):  # n
     listing = listing_of(sessions, pid)
     assert report.listing_id == listing.id and "ESTADO: Nuevo" in listing.description
     assert research.calls == 1 and agent.calls == 1  # ni investigación ni redacción nuevas
+
+
+def test_barcode_photo_is_never_the_cover(sessions, root):  # noqa: F811
+    from meli.db.models import ProductImage
+
+    pid, svc, listing = ready_draft(sessions, root, FakeAPI())
+    make_photo(root / "auriculares" / "z_codigo.jpg", seed=9)
+    with sessions.begin() as s:
+        product = s.get(Product, pid)
+        product.images.append(ProductImage(filename="z_codigo.jpg", sha256="cod", size_bytes=1, width=1600, height=1200,
+                                           format="JPEG", sharpness=999, issues=[], usable=True, barcode="7791234567898"))
+    with sessions() as s:
+        product = s.get(Product, pid)
+        pictures = svc._pictures(product, {"settings": {}})
+        assert pictures[0].filename != "z_codigo.jpg" and pictures[-1].filename == "z_codigo.jpg"

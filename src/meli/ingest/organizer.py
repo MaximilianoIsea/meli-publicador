@@ -204,7 +204,9 @@ def plan_from_dict(data: dict, root: Path) -> OrganizePlan:
 
     def safe(rel: str) -> Path | None:
         path = (base / rel).resolve()
-        return path if base in path.parents and path.is_file() else None
+        # Se valida con la ruta absoluta, pero se devuelve con la misma forma que la carpeta configurada
+        # (puede ser relativa, como "productos"): el historial de movimientos la necesita así
+        return root / path.relative_to(base) if base in path.parents and path.is_file() else None
 
     def safe_folder(name: str) -> str | None:
         target = (base / name).resolve()
@@ -219,4 +221,5 @@ def plan_from_dict(data: dict, root: Path) -> OrganizePlan:
                                        g.get("existing_product_id")))
     to_review = [(p, reason) for p, reason in ((safe(f), r) for f, r in data.get("to_review", [])) if p]
     source = (base / data["source"]).resolve() if data.get("source") else base
-    return OrganizePlan(source if base == source or base in source.parents else base, groups, to_review)
+    source = root / source.relative_to(base) if base in source.parents else root
+    return OrganizePlan(source, groups, to_review)

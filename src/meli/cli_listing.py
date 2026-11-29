@@ -101,7 +101,7 @@ def print_preview(session, listing: Listing) -> None:
     origin = {a_id: a for a_id, a in (ident.attributes if ident else {}).items()}
     typer.echo("\nAtributos (origen de cada dato):")
     for a in listing.payload.get("attributes", []):
-        value = a.get("value_name") or f"(id {a.get('value_id')})"
+        value = origin.get(a["id"], {}).get("value") or a.get("value_name") or f"(id {a.get('value_id')})"
         src = origin.get(a["id"], {})
         where = f" ({src['source']}{': ' + src['url'] if src.get('url') else ''})" if src else ""
         typer.echo(f"  {names.get(a['id'], a['id'])[:28]:<28} {str(value)[:44]}{where}")

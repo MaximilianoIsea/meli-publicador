@@ -231,6 +231,24 @@ def create_test_user() -> None:
 
 
 @app.command()
+def demo(
+    puerto: int = typer.Option(8010, help="Puerto local del panel de la demo."),
+    reiniciar: bool = typer.Option(False, "--reiniciar", help="Borra la demo anterior y empieza de cero."),
+) -> None:
+    """Prueba todo el sistema con Mercado Libre y Claude simulados: no usa tu cuenta, tus datos ni gasta."""
+    import uvicorn
+
+    from meli.demo.setup import DEMO_DIR, build
+
+    app, secret, _, _ = build(reset=reiniciar)
+    typer.secho("DEMO: Mercado Libre y Claude están simulados. Nada se publica de verdad y no se gasta nada.", fg="yellow")
+    typer.echo(f"Datos de la demo en {DEMO_DIR}/ (tu configuración, tu base y tus fotos no se tocan).")
+    typer.echo(f"Abrí: http://127.0.0.1:{puerto}/?k={secret}   (o entrá con el PIN 123456)")
+    typer.echo("Para empezar de cero: ./meli demo --reiniciar. Ctrl+C para salir.")
+    uvicorn.run(app, host="127.0.0.1", port=puerto, log_level="warning")
+
+
+@app.command()
 def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Levanta la app web: panel de publicaciones (también desde el celular) y callback OAuth."""
     import os

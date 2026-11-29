@@ -127,8 +127,12 @@ def chip(text: str, cls: str = "") -> str:
     return f'<span class="chip {cls}">{e(text)}</span>'
 
 
+BANNER = ""  # solo en `meli demo`
+
+
 def layout(title: str, body: str, flash: str = "", nav: bool = True, scripts: tuple[str, ...] = ()) -> str:
-    message = f'<div class="card flash">{flash}</div>' if flash else ""
+    message = (f'<div class="card warn" style="border-left:4px solid var(--orange)">{e(BANNER)}</div>' if BANNER else "") + (
+        f'<div class="card flash">{flash}</div>' if flash else "")
     links = ('<a href="/">Productos</a><a href="/dashboard">Dashboard</a><a href="/agregar">Agregar</a><a href="/borradores">Borradores</a>'
              '<a href="/publicadas">Publicadas</a><a href="/monitoreo">Monitoreo</a><a href="/tareas">Tareas</a><a href="/costos">Costos</a>') if nav else ""
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
@@ -153,7 +157,7 @@ def product_name(product: Product) -> str:
 
 
 def cover_url(product: Product) -> str | None:
-    usable = [i for i in product.images if i.usable]
+    usable = sorted((i for i in product.images if i.usable), key=lambda i: (bool(i.barcode), i.filename))
     return f"/foto/{product.id}/{e(usable[0].filename)}" if usable else None
 
 
@@ -287,11 +291,27 @@ def product_page(product: Product, ident, rec: PriceRecommendation | None, listi
     listing_box = (f'<p><a href="/publicacion/{listing.id}">Ver la publicación ({e(STATUS_TEXT.get(listing.status, (listing.status,))[0])}) →</a></p>'
                    if listing else "")
     error = f'<div class="card bad">{e(product.last_error)}</div>' if product.last_error else ""
+    how = ""
+    if rec is not None:
+        steps = "".join(f"<li>{e(step)}</li>" for step in rec.steps or [])
+        sources = "".join(
+            f'<tr><td class="{"ok" if src.used else "muted"}">{"✓" if src.used else "✗"}</td><td class="wrap">'
+            + (f'<a href="{e(src.url)}" target="_blank" rel="noreferrer noopener">{e(src.source)}</a>' if src.url else e(src.source))
+            + f'<div class="muted">{e(src.product_title or "")}</div>'
+            + (f'<div class="muted">Descartado: {e(src.discard_reason)}</div>' if src.discard_reason else "")
+            + f'</td><td>{e(src.condition)}</td><td style="font-variant-numeric:tabular-nums">{e(src.currency)} {e(f"{src.original_price:,.0f}".replace(",", "."))}'
+            + (f'<div class="muted">{e(ars(src.converted_price_ars))}</div>' if src.currency != "ARS" and src.converted_price_ars else "")
+            + "</td></tr>" for src in rec.sources)
+        summary = f'<p class="muted">{e(rec.summary)}</p>' if rec.summary else ""
+        how = (f'<details class="card"><summary><strong>Cómo se calculó el precio</strong> '
+               f'<span class="muted">({len(rec.sources)} fuente(s))</span></summary>{summary}<ul>{steps}</ul>'
+               + (f'<div style="overflow-x:auto"><table><tr><th></th><th>Fuente</th><th>Estado</th><th>Precio</th></tr>{sources}</table></div>'
+                  if sources else "") + "</details>")
     return f"""<h1 class="wrap">{e(product_name(product))}</h1>
 <p>{chip(label, cls)}{chip("#" + str(product.id))}{chip(product.folder_path)}</p>{error}
 <div class="pgrid"><div class="photos-a card"><div class="photos">{photos}</div>{f'<ul class="muted">{issues}</ul>' if issues else ""}</div>
 <div class="side"><div class="card">{price or '<p class="muted">Todavía sin precio.</p>'}{buttons}{listing_box}</div></div>
-<div class="main">{form}<div class="card"><h2>Datos</h2><table>{data}</table>{f'<ul>{reasons}</ul>' if reasons else ""}</div></div></div>"""
+<div class="main">{form}{how}<div class="card"><h2>Datos</h2><table>{data}</table>{f'<ul>{reasons}</ul>' if reasons else ""}</div></div></div>"""
 
 
 def confirm_task(product_label: str, task_label: str, estimate: float, budget_message: str, over: bool,
@@ -379,6 +399,10 @@ def fee_rows(rows: list[dict]) -> str:
         f'<tr><td>{e(r["label"])}</td><td>{e(r["fee"])}</td><td><strong>{e(r["net"])}</strong></td></tr>' for r in rows)
 
 
+ATTRIBUTE_NAMES = {"SELLER_SKU": "SKU", "GTIN": "Código de barras", "EMPTY_GTIN_REASON": "Motivo sin código de barras",
+                   "ITEM_CONDITION": "Condición del ítem"}
+
+
 def preview(listing: Listing, product: Product, rec: PriceRecommendation | None, csrf: str,
             allowed_conditions: list[str], catalog_link: bool) -> str:
     text, cls = STATUS_TEXT.get(listing.status, (listing.status, ""))
@@ -413,7 +437,8 @@ hx-get="/parcial/comisiones/{listing.id}" hx-trigger="input changed delay:400ms"
 
     origin = {a_id: a for a_id, a in (ident.attributes if ident else {}).items()}
     attrs = "".join(
-        f'<tr><td>{e(origin.get(a["id"], {}).get("name", a["id"]))}</td><td class="wrap">{e(a.get("value_name") or a.get("value_id"))}</td>'
+        f'<tr><td>{e(origin.get(a["id"], {}).get("name") or ATTRIBUTE_NAMES.get(a["id"], a["id"]))}</td>'
+        f'<td class="wrap">{e(origin.get(a["id"], {}).get("value") or a.get("value_name") or a.get("value_id"))}</td>'
         f'<td class="muted wrap">{e(origin.get(a["id"], {}).get("source", "publicación"))}'
         + (f' · <a href="{e(origin[a["id"]]["url"])}" rel="noreferrer noopener" target="_blank">fuente</a>' if origin.get(a["id"], {}).get("url") else "")
         + "</td></tr>" for a in listing.payload.get("attributes", [])
@@ -452,6 +477,12 @@ hx-get="/parcial/comisiones/{listing.id}" hx-trigger="input changed delay:400ms"
                  f'<a href="{e(listing.permalink)}" target="_blank" rel="noreferrer noopener">ver en Mercado Libre</a></div>'
                  if listing.item_id else "")
     error = f'<div class="card bad">Último error: {e(listing.last_error)}</div>' if listing.last_error else ""
+    if listing.status == ListingStatus.PUBLISHING or (listing.status == ListingStatus.PUBLISHED and not listing.description_uploaded):
+        what = ("Se cortó mientras se publicaba: verificá en Mercado Libre por SKU (nunca crea otra)."
+                if listing.status == ListingStatus.PUBLISHING else "La descripción no se cargó: reintentala.")
+        error += (f'<div class="card warn">{e(what)}<form method="post" action="/publicacion/{listing.id}/retomar">'
+                  f'{hidden(csrf)}<p><button>{"Verificar y retomar" if listing.status == ListingStatus.PUBLISHING else "Reintentar la descripción"}'
+                  f"</button></p></form></div>")
     big_price = f'<div class="price">{e(ars(listing.price) if listing.price else "sin precio")}</div>'
 
     return f"""<p>{chip(text, cls)}{chip("#" + str(product.id) + " " + product.folder_path)}

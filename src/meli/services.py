@@ -99,7 +99,13 @@ def has_anthropic_credentials(settings: Settings) -> bool:
     return config_dir.is_dir() and any(config_dir.iterdir())
 
 
+# Solo para `meli demo`: un cliente con las respuestas simuladas (nunca se usa con la configuración real)
+ANTHROPIC_CLIENT_OVERRIDE = None
+
+
 def _anthropic_client(settings: Settings) -> anthropic.Anthropic:
+    if ANTHROPIC_CLIENT_OVERRIDE is not None:
+        return ANTHROPIC_CLIENT_OVERRIDE(settings)
     key = settings.anthropic_api_key.get_secret_value()
     # Sin key en .env, el SDK usa ANTHROPIC_API_KEY del entorno o el perfil de `ant auth login`
     return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()

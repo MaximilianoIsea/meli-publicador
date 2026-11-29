@@ -301,8 +301,16 @@ def create_app(services: Services | None = None, login_secret: str | None = None
                 price = (listing.price if listing and listing.price else None) or (rec.recommended_price if rec else None)
                 cards.append({"product": p, "cover": pages.cover_url(p), "next": text, "cta": cta, "primary": primary,
                               "price": price, "href": target if target.startswith("/") else f"/producto/{p.id}"})
-            notices = session.scalars(select(Notification).where(Notification.seen.is_(False))
-                                      .order_by(Notification.id.desc()).limit(15)).all()
+            stale = [n for n in session.scalars(select(Notification).where(Notification.seen.is_(False),
+                                                                          Notification.kind == "analizar"))
+                     if (product := session.get(Product, n.product_id)) is None
+                     or product.status != ProductStatus.PENDING_ANALYSIS]
+            if stale:  # "fotos listas para analizar" de productos que ya se analizaron
+                with svc(request).sessions.begin() as write:
+                    for n in stale:
+                        write.get(Notification, n.id).seen = True
+            notices = [n for n in session.scalars(select(Notification).where(Notification.seen.is_(False))
+                                                  .order_by(Notification.id.desc()).limit(15)) if n not in stale]
             monitor_alerts = len(session.scalars(select(MonitorAlert.id).where(MonitorAlert.seen.is_(False))).all())
             box = pages.notices_box(notices, monitor_alerts, len(loose_photos(settings.products_dir)), csrf(request))
         spend_today = spent(svc(request).sessions, today_start()).total
@@ -629,6 +637,18 @@ def create_app(services: Services | None = None, login_secret: str | None = None
                 f'<a href="{escape(report.permalink or "")}" target="_blank" rel="noreferrer noopener">ver en Mercado Libre</a>'
                 f'<p>{escape(report.message)}</p></div>' if report.item_id
                 else f'<h1>No se publicó</h1><div class="card warn">{escape(report.message)}</div>')
+        return render("Publicación", body + f'<p><a href="/publicacion/{listing_id}">Volver</a></p>')
+
+    @app.post("/publicacion/{listing_id}/retomar", response_class=HTMLResponse)
+    async def panel_resume(request: Request, listing_id: int):
+        await form(request)
+        with svc(request).sessions() as session:
+            listing = session.get(Listing, listing_id)
+            if listing is None or listing.status == ListingStatus.DRAFT:
+                raise HTTPException(400, "Un borrador se aprueba desde la vista previa.")
+        report = tools(request)["listings"].publish(listing_id)  # verifica por SKU; nunca crea a ciegas
+        body = (f'<h1 class="ok">Publicada: {escape(report.item_id)}</h1>' if report.item_id
+                else '<h1>Sin publicar</h1>') + (f'<div class="card">{escape(report.message)}</div>' if report.message else "")
         return render("Publicación", body + f'<p><a href="/publicacion/{listing_id}">Volver</a></p>')
 
     @app.post("/publicacion/{listing_id}/rechazar")

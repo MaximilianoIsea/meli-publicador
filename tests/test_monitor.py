@@ -249,3 +249,19 @@ def test_scheduled_monitoring_is_enqueued_by_interval(sessions):  # noqa: F811
     assert len(queue.enqueue_due()) == 1
     queue.run_next()
     assert queue.enqueue_due() == []  # ya corrió hace menos de una hora
+
+
+def test_rounding_never_pushes_a_proposal_out_of_limits():
+    _, proposal = ev(None, Snap("active", price=423_900, reference_price=360_315), floor=360_315, ceiling=487_485)
+    assert proposal.proposed == 360_900 and proposal.within_limits
+    assert proposal.reason.startswith("Referencia de precios de Mercado Libre")
+
+
+def test_adopting_after_publishing_keeps_our_listings_as_ours(sessions):  # noqa: F811
+    from unittest.mock import patch
+
+    api = FakeMonitorAPI()
+    m = monitor(sessions, api)
+    with patch.object(MonitorService, "register_published", wraps=m.register_published) as reg:
+        m.adopt_account_items()
+    assert reg.called  # se registran las del sistema antes de adoptar las demás
