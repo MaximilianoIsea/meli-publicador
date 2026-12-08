@@ -205,6 +205,7 @@ class PriceRecommendation(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     fingerprint: Mapped[str] = mapped_column(String(64))
     model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    research_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)  # intensa / economica
     exchange_rate: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     specs: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     steps: Mapped[list[str]] = mapped_column(JSON, default=list)
@@ -252,6 +253,7 @@ class ResearchSource(Base):
     converted_price_ars: Mapped[float | None] = mapped_column(Float, nullable=True)
     used: Mapped[bool] = mapped_column(default=False)
     discard_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    brand_store: Mapped[bool | None] = mapped_column(nullable=True)  # tienda oficial de la marca
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     recommendation: Mapped[PriceRecommendation] = relationship(back_populates="sources")

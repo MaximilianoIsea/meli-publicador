@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from meli.agents.claude import AgentError
 from meli.agents.condition import identification_review_reasons
-from meli.agents.research import ResearchAgent, ResearchOutcome, ResearchReport, normalize_url
+from meli.agents.research import (
+    RESEARCH_MODES, ResearchAgent, ResearchOutcome, ResearchReport, normalize_url, research_mode,
+)
 from meli.agents.schemas import load_vision_result
 from meli.catalog.attribute_values import normalize_value
 from meli.catalog.client import CatalogClient
@@ -61,9 +63,15 @@ class ProductPricer:
         min_attribute_confidence: float,
         research_cache_hours: int = 72,
         import_factor: float = 1.0,
+        import_margin_pct: float = 0.0,
         skip_with_buy_box: bool = True,
+        economic_agent: ResearchAgent | None = None,
+        default_mode: str = "intensa",
     ):
+        self._agents = {"intensa": agent, "economica": economic_agent or agent}
+        self._default_mode = research_mode(default_mode)
         self._import_factor = import_factor
+        self._import_margin = import_margin_pct / 100
         self._skip_with_buy_box = skip_with_buy_box
         self._sessions = sessions
         self._agent = agent
@@ -98,8 +106,10 @@ class ProductPricer:
                     pending.append(p.id)
             return pending
 
-    def price(self, product_id: int, fresh: bool = False) -> PricingReport:
-        """fresh=True: no reusa la investigación vigente (por ejemplo, después de mejorar la búsqueda)."""
+    def price(self, product_id: int, fresh: bool = False, mode: str | None = None) -> PricingReport:
+        """fresh=True: no reusa la investigación vigente (por ejemplo, después de mejorar la búsqueda).
+        mode: intensa / economica (None = el modo por defecto de la configuración)."""
+        mode = research_mode(mode, self._default_mode)
         with self._sessions() as session:
             product = session.get(Product, product_id)
             analysis = _current(session, VisionAnalysis, product)
@@ -148,7 +158,7 @@ class ProductPricer:
             ), researched_at=utcnow().isoformat())
         if research is None:
             try:
-                research = self._agent.research(facts)
+                research = self._agents[mode].research(facts)
             except AgentError as exc:
                 return self._save_error(product_id, str(exc))
 
@@ -161,7 +171,7 @@ class ProductPricer:
                 source=f.source, url=f.url, price=f.price, currency=f.currency, condition=f.condition,
                 exact_match=f.exact_match, product_title=f.product_title, mismatch_reason=f.mismatch_reason,
                 local=f.is_argentina,
-                verified=normalize_url(f.url) in research.search_urls, similar=f.similar,
+                verified=normalize_url(f.url) in research.search_urls, similar=f.similar, brand_store=f.brand_store,
             )
             for f in research.report.observations
         ]
@@ -179,7 +189,7 @@ class ProductPricer:
         calc = calculate(PricingInput(
             condition=ctx["condition"], cosmetic_grade=ctx["grade"], defect_severities=ctx["defects"],
             observations=observations, usd_rate=usd, min_sources=self._min_sources, generic=ctx["generic"],
-            import_factor=self._import_factor,
+            import_factor=self._import_factor, import_margin=self._import_margin,
         ))
         reasons += calc.review_reasons
 
@@ -219,6 +229,7 @@ class ProductPricer:
                 )
             rec = PriceRecommendation(
                 product_id=product_id, fingerprint=ctx["fingerprint"], model=research.model,
+                research_mode=None if research.reused_from or not research.input_tokens else mode,
                 exchange_rate=usd.to_dict() if usd else None, specs=verified_specs,
                 steps=calc.steps + steps_extra, strategies=strategies, strategy=self._strategy,
                 recommended_price=chosen["price"] if chosen else None, review_reasons=reasons,
@@ -237,6 +248,7 @@ class ProductPricer:
                     product_id=product_id, source=o.source, url=o.url, product_title=o.product_title or None,
                     condition=o.condition, original_price=o.price, currency=o.currency, exchange_rate=o.exchange_rate,
                     converted_price_ars=o.price_ars, used=o.used, discard_reason=o.discard_reason,
+                    brand_store=o.brand_store or None,
                 )
                 for o in calc.observations
             ]
@@ -266,18 +278,25 @@ class ProductPricer:
             return False  # alcanza con el precio ganador del catálogo (gratis)
         return self._reusable_research(identity) is None
 
-    def estimated_research_cost(self) -> float:
-        """Costo promedio de una investigación nueva, según el historial (o US$ 0,35 sin historial)."""
+    @property
+    def default_mode(self) -> str:
+        return self._default_mode
+
+    def estimated_research_cost(self, mode: str | None = None) -> float:
+        """Costo promedio de una investigación nueva en ese modo, según el historial (o un valor de referencia)."""
         from meli.pricing.api_costs import Usage
 
+        mode = research_mode(mode, self._default_mode)
+        query = (select(PriceRecommendation).where(PriceRecommendation.research_reused.is_not(True))
+                 .where(PriceRecommendation.input_tokens.is_not(None)))
+        # Las investigaciones anteriores a los modos fueron todas intensas
+        query = query.where(PriceRecommendation.research_mode == mode) if mode != "intensa" else query.where(
+            (PriceRecommendation.research_mode == mode) | PriceRecommendation.research_mode.is_(None))
         with self._sessions() as session:
-            recs = list(session.scalars(
-                select(PriceRecommendation).where(PriceRecommendation.research_reused.is_not(True))
-                .where(PriceRecommendation.input_tokens.is_not(None)).order_by(PriceRecommendation.id.desc()).limit(20)
-            ))
+            recs = list(session.scalars(query.order_by(PriceRecommendation.id.desc()).limit(20)))
         costs = [Usage(r.input_tokens or 0, r.output_tokens or 0, r.cache_read_tokens or 0, r.cache_write_tokens or 0,
                        r.web_searches or 0).cost(r.model or "") for r in recs if (r.input_tokens or 0) > 0]
-        return sum(costs) / len(costs) if costs else 0.35
+        return sum(costs) / len(costs) if costs else RESEARCH_MODES[mode].default_cost
 
     def _reusable_research(self, identity: str) -> ResearchOutcome | None:
         """La investigación más reciente del mismo producto, si no venció: se reusa sin pagar de nuevo."""

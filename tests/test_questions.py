@@ -155,8 +155,9 @@ def test_price_asks_cost_confirmation_and_can_be_declined(sessions, root, monkey
 
     monkeypatch.setattr(cli_products, "get_settings", lambda: settings)
     monkeypatch.setattr(cli_products, "open_pricer", fake_open)
-    result = CliRunner().invoke(app, ["price"], input="n\n")
-    assert "Investigar 1 producto(s) ≈ US$" in result.output
+    result = CliRunner().invoke(app, ["price"], input="\nn\n")  # modo por defecto, después "no"
+    assert "Modos de búsqueda" in result.output and "economica" in result.output
+    assert "Investigar 1 producto(s), búsqueda intensa, ≈ US$" in result.output
     assert "No se investigó nada" in result.output
     assert not research.called
 

@@ -28,6 +28,14 @@ Publicación automatizada en Mercado Libre Argentina a partir de fotos en carpet
 | 8-9. Monitoreo y actualización de precios (la "Fase 6" del plan de trabajo) | ✅ |
 | 10. Dashboard | ✅ |
 
+## Cómo se ve
+
+| Productos | Vista previa de una publicación |
+|---|---|
+| ![Productos](docs/ui/capturas/01-productos.png) | ![Vista previa](docs/ui/capturas/06-vista-previa.png) |
+
+Más capturas y el diseño en [docs/ui/](docs/ui/README.md).
+
 ## Probar sin datos reales: `./meli demo`
 
 ```bash
@@ -242,6 +250,20 @@ medidas son únicas y las tenés que dar vos.
 - `RESEARCH_MODEL=claude-sonnet-5-5` reduce el costo por token a la mitad (medí la calidad antes).
 - `./meli costs` muestra cuánto se gastó.
 
+### Búsqueda intensa o económica
+
+Cada vez que se investiga un precio elegís el modo, y se ve el costo de cada uno antes de confirmar
+(en la web, en la pantalla de confirmación; en la terminal, `./meli price` pregunta o `--modo`):
+
+| Modo | Cómo busca | Costo aprox. | Conviene para |
+|---|---|---|---|
+| **Intensa** (por defecto) | Modelo principal, hasta 5 búsquedas y una vuelta extra solo en tiendas argentinas | ≈ US$ 0,20 a 0,40 | Coleccionables, importados, productos con pocas ventas |
+| **Económica** | Sonnet 5.5, esfuerzo bajo, 2 búsquedas, sin vuelta extra | ≈ US$ 0,05 a 0,10 | Productos comunes con muchas tiendas argentinas (muebles, electrodomésticos) |
+
+El costo estimado de cada modo sale del promedio de tus investigaciones anteriores en ese modo.
+`RESEARCH_MODE` cambia el modo por defecto. Con la foto del código de barras, si el producto está
+en el catálogo de Mercado Libre, se usa el precio ganador y la búsqueda es gratis en los dos modos.
+
 ### Precios más precisos
 
 - **Mercado Libre de todos los países** está bloqueado en la búsqueda web: antes las búsquedas se
@@ -251,6 +273,12 @@ medidas son únicas y las tenés que dar vos.
   solo tiendas locales (`RESEARCH_LOCAL_RETRY`).
 - **Precisión del precio** (alta / media / baja) en `show` y en la vista previa. Con precisión
   baja (solo precios del exterior) hay un aviso y `AUTO_PUBLISH` nunca publica solo.
+- **Productos internacionales** (marcas sin tienda en Argentina, como Funko o Eaglemoss): la
+  búsqueda va a la **tienda oficial de la marca** (por ejemplo funko.com) y el precio de lista se
+  convierte con el **dólar MEP del día**, más la **ganancia recomendada** de un importado
+  (`PRICING_IMPORT_MARGIN_PCT`, 30 % por defecto). Eso es la referencia de nuevo; después se aplica
+  el descuento por estado. Los precios de Amazon o eBay y los usados del exterior no se mezclan,
+  porque no incluyen la importación. Si hay precios de tiendas argentinas, mandan esos.
 - **`PRICING_IMPORT_FACTOR`:** ajuste opcional para referencias solo del exterior (impuestos y
   envío de importación). Por defecto 1; calibralo con ventas reales.
 - **Número de la colección:** para coleccionables que no lo muestran se pregunta (es lo que

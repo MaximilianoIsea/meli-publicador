@@ -19,7 +19,7 @@ CSRF = None  # se completa con el de la sesión (sale de la cookie)
 
 
 def settings_for(root):
-    return SimpleNamespace(products_dir=root, meli_site_id="MLA", ai_daily_budget_usd=3.0, drive_folder_id="",
+    return SimpleNamespace(products_dir=root, meli_site_id="MLA", ai_daily_budget_usd=3.0, research_mode="intensa", drive_folder_id="",
                            listing_model="", vision_model="claude-opus-5-5", ingest_settle_seconds=10,
                            image_blur_threshold=30)
 
@@ -35,8 +35,8 @@ class FakePricer:
     def needs_research(self, product_id):
         return self.needs
 
-    def estimated_research_cost(self):
-        return 0.3
+    def estimated_research_cost(self, mode=None):
+        return 0.08 if mode == "economica" else 0.3
 
 
 class FakeWorkflow:
@@ -222,7 +222,7 @@ def test_paid_tasks_need_confirmation_with_cost(panel):
     done = panel.web.post(url, data={"csrf": CSRF, "kind": "investigar_de_nuevo", "confirm": "1"}, follow_redirects=False)
     assert done.headers["location"] == "/tareas"
     panel.queue.run_next()
-    assert panel.ran == [("investigar", panel.pid, {"fresh": True})]
+    assert panel.ran == [("investigar", panel.pid, {"fresh": True, "mode": "intensa"})]
     assert "Lista" in panel.web.get("/tareas").text
     assert panel.web.post(url, data={"csrf": CSRF, "kind": "borrar_todo"}).status_code == 400
 
@@ -251,3 +251,13 @@ def test_upload_photos_from_the_phone(panel, tmp_path):
     folder = panel.root / "funko_flash"
     assert (folder / "foto_1.jpg").read_bytes() == photo and "estado: usado" in (folder / "info.txt").read_text()
     assert not (panel.root.parent / "evil.jpg").exists()
+
+
+def test_research_offers_intense_and_economic_modes_with_their_cost(panel):
+    url = f"/producto/{panel.pid}/tarea"
+    page = panel.web.post(url, data={"csrf": CSRF, "kind": "investigar_de_nuevo"})
+    assert 'name="modo" value="intensa" checked' in page.text and 'value="economica"' in page.text
+    assert "≈ US$ 0.30" in page.text and "≈ US$ 0.08" in page.text
+    panel.web.post(url, data={"csrf": CSRF, "kind": "investigar_de_nuevo", "confirm": "1", "modo": "economica"})
+    panel.queue.run_next()
+    assert panel.ran[-1] == ("investigar", panel.pid, {"fresh": True, "mode": "economica"})

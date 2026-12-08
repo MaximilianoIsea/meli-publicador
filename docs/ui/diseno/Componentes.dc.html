@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Componentes nuevos</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#ebebeb}
+a{color:#2968c8}a:hover{color:#1f4f99}
+input:focus,select:focus{outline:none;border-color:#3483fa !important;box-shadow:0 0 0 3px rgba(52,131,250,.25)}
+button:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(52,131,250,.35)}
+</style>
+</helmet>
+<div style="min-height: 1180px; background: #ebebeb; font-family: Inter, system-ui, sans-serif; color: #18181b; font-size: 14px; line-height: 1.5; position: relative">
+
+  <header style="background: #ffe600; border-bottom: 1px solid rgba(0,0,0,.08)">
+    <div style="max-width: 1180px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px">
+      <span style="display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: #18181b; color: #ffe600; display: flex; align-items: center; justify-content: center; font-size: 13px">MP</span>
+        Meli Publicador
+      </span>
+      <nav aria-label="Secciones" style="display: flex; flex-wrap: wrap; gap: 4px; flex-grow: 1">
+        <a href="#" aria-current="page" style="padding: 6px 10px; border-radius: 6px; color: #18181b; text-decoration: none; background: rgba(0,0,0,.08); font-weight: 600">Productos</a>
+        <a href="#" style="padding: 6px 10px; border-radius: 6px; color: rgba(0,0,0,.75); text-decoration: none">Borradores</a>
+        <a href="#" style="padding: 6px 10px; border-radius: 6px; color: rgba(0,0,0,.75); text-decoration: none">Monitoreo</a>
+        <a href="#" style="padding: 6px 10px; border-radius: 6px; color: rgba(0,0,0,.75); text-decoration: none">Dashboard</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px">
+      <div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em">Productos</h1>
+        <p style="margin: 4px 0 0; color: #52525b">Tabla con filtros, diálogo de confirmación y aviso emergente.</p>
+      </div>
+      <button onClick="{{ openDialog }}" style="height: 40px; padding: 0 16px; border-radius: 8px; border: 0; background: #3483fa; color: #fff; font: inherit; font-weight: 600; cursor: pointer">Investigar precios</button>
+    </div>
+
+    <div style="background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05)">
+      <div style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-bottom: 1px solid #f0f0f0">
+        <label for="buscar" style="position: absolute; left: -9999px">Buscar producto</label>
+        <input id="buscar" value="{{ query }}" onInput="{{ setQuery }}" placeholder="Buscar producto…" style="height: 36px; width: 260px; max-width: 100%; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; font: inherit; color: inherit">
+        <div role="group" aria-label="Filtrar por estado" style="display: flex; gap: 6px; flex-wrap: wrap">
+          <sc-for list="{{ filters }}" as="f" hint-placeholder-count="4">
+            <button onClick="{{ f.pick }}" aria-pressed="{{ f.selected }}" style="{{ f.style }}">{{ f.label }}</button>
+          </sc-for>
+        </div>
+      </div>
+      <div style="overflow-x: auto">
+        <table style="width: 100%; border-collapse: collapse; min-width: 640px">
+          <thead>
+            <tr style="text-align: left; color: #71717a; font-size: 12px">
+              <th scope="col" style="padding: 10px 16px; font-weight: 500">#</th>
+              <th scope="col" style="padding: 10px 16px; font-weight: 500">Producto</th>
+              <th scope="col" style="padding: 10px 16px; font-weight: 500">Estado</th>
+              <th scope="col" style="padding: 10px 16px; font-weight: 500; text-align: right">Precio sugerido</th>
+              <th scope="col" style="padding: 10px 16px; font-weight: 500">Precisión</th>
+            </tr>
+          </thead>
+          <tbody>
+            <sc-for list="{{ rows }}" as="r" hint-placeholder-count="8">
+              <tr style="border-top: 1px solid #f0f0f0">
+                <td style="padding: 12px 16px; color: #71717a">{{ r.id }}</td>
+                <td style="padding: 12px 16px; font-weight: 500">{{ r.name }}</td>
+                <td style="padding: 12px 16px"><span style="{{ r.badge }}">{{ r.status }}</span></td>
+                <td style="padding: 12px 16px; text-align: right; font-variant-numeric: tabular-nums">{{ r.price }}</td>
+                <td style="padding: 12px 16px; color: #52525b">{{ r.conf }}</td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+        <sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+          <p style="margin: 0; padding: 24px 16px; color: #71717a; text-align: center">Ningún producto coincide con el filtro.</p>
+        </sc-if>
+      </div>
+    </div>
+  </main>
+
+  <sc-if value="{{ dialogOpen }}" hint-placeholder-val="{{ true }}">
+    <div style="position: absolute; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding: 160px 16px 16px">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="dlg-t" aria-describedby="dlg-d" style="background: #fff; border-radius: 12px; border: 1px solid #e4e4e7; box-shadow: 0 10px 30px rgba(0,0,0,.2); width: 460px; max-width: 100%; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h2 id="dlg-t" style="margin: 0; font-size: 18px; font-weight: 600">¿Investigar el precio de 3 productos?</h2>
+          <p id="dlg-d" style="margin: 0; color: #52525b">Busca en la web y en Mercado Libre. Costo estimado: <strong style="color: #18181b">≈ US$ 0,70</strong>. Hoy llevás US$ 1,99 de tu tope de US$ 3,00.</p>
+        </div>
+        <div style="height: 8px; border-radius: 999px; background: #f4f4f5; overflow: hidden" role="img" aria-label="Gasto de hoy: 66 % del tope, más 23 % de esta tarea">
+          <div style="display: flex; height: 8px">
+            <div style="width: 66%; background: #3483fa"></div>
+            <div style="width: 23%; background: #9cc3fd"></div>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap">
+          <button onClick="{{ closeDialog }}" style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #d4d4d8; background: #fff; font: inherit; font-weight: 500; color: #18181b; cursor: pointer">Cancelar</button>
+          <button onClick="{{ confirmDialog }}" style="height: 40px; padding: 0 16px; border-radius: 8px; border: 0; background: #3483fa; color: #fff; font: inherit; font-weight: 600; cursor: pointer">Confirmar y lanzar</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ toast }}" hint-placeholder-val="{{ false }}">
+    <div role="status" style="position: absolute; right: 24px; bottom: 24px; max-width: calc(100% - 48px); width: 360px; background: #18181b; color: #fafafa; border-radius: 10px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.25); display: flex; gap: 12px; align-items: flex-start; box-sizing: border-box">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5eead4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="M20 6 9 17l-5-5"></path></svg>
+      <div style="flex-grow: 1">
+        <strong style="display: block; font-weight: 600">Tarea en marcha</strong>
+        <span style="color: #d4d4d8">Investigando 3 productos. Te aviso cuando termine.</span>
+      </div>
+      <button onClick="{{ closeToast }}" aria-label="Cerrar aviso" style="background: transparent; border: 0; color: #d4d4d8; cursor: pointer; width: 28px; height: 28px; border-radius: 6px; font: inherit">✕</button>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1180}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { dialog: true, toast: false, query: '', filter: 'todos' };
+  }
+  renderVals() {
+    var s = this.state;
+    var data = [
+      [1, 'Funko Pop War Machine #128', 'Requiere revisión', '$ 10.900', 'Baja'],
+      [2, 'Funko Pop The Flash #213', 'Con precio', '$ 28.900', 'Media'],
+      [3, 'Eaglemoss Capitán América', 'Requiere revisión', '$ 48.900', 'Baja'],
+      [4, 'Eaglemoss Iron Man', 'Requiere revisión', 'Sin precio', '—'],
+      [5, 'Eaglemoss Spider-Man', 'Requiere revisión', 'Sin precio', '—'],
+      [6, 'Mesa de comedor', 'Con precio', '$ 178.900', 'Media'],
+      [7, 'Par de mesas de luz', 'Borrador', '$ 50.900', 'Media'],
+      [8, 'Juego de sillas de comedor', 'Con precio', '$ 224.900', 'Media']
+    ];
+    var badges = {
+      'Requiere revisión': 'background: #fff4e5; color: #9a3b00; border: 1px solid #ffd8a8',
+      'Con precio': 'background: #e8f7ee; color: #00753a; border: 1px solid #b7e4c7',
+      'Borrador': 'background: #eaf2ff; color: #1f4f99; border: 1px solid #c3dafe'
+    };
+    var q = s.query.trim().toLowerCase();
+    var rows = data.filter(function (d) {
+      return (s.filter === 'todos' || d[2] === s.filter) && (!q || d[1].toLowerCase().indexOf(q) >= 0);
+    }).map(function (d) {
+      return { id: d[0], name: d[1], status: d[2], price: d[3], conf: d[4],
+        badge: 'display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; ' + badges[d[2]] };
+    });
+    var fBase = 'height: 32px; padding: 0 12px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; ';
+    var filters = [['todos', 'Todos'], ['Requiere revisión', 'Requiere revisión'], ['Con precio', 'Con precio'], ['Borrador', 'Borrador']].map(function (f) {
+      var on = s.filter === f[0];
+      return { label: f[1], selected: on ? 'true' : 'false',
+        style: fBase + (on ? 'background: #18181b; color: #fff; border: 1px solid #18181b' : 'background: #fff; color: #3f3f46; border: 1px solid #d4d4d8'),
+        pick: () => this.setState({ filter: f[0] }) };
+    }, this);
+    return {
+      rows: rows, filters: filters, empty: rows.length === 0,
+      query: s.query, setQuery: (e) => this.setState({ query: e.target.value }),
+      dialogOpen: s.dialog, toast: s.toast,
+      openDialog: () => this.setState({ dialog: true, toast: false }),
+      closeDialog: () => this.setState({ dialog: false }),
+      confirmDialog: () => this.setState({ dialog: false, toast: true }),
+      closeToast: () => this.setState({ toast: false })
+    };
+  }
+}
+</script>
+</body>
+</html>

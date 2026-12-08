@@ -12,6 +12,8 @@ from meli.agents.research import ResearchOutcome, ResearchReport, normalize_url
 from meli.db.models import PriceRecommendation, Product, ProductStatus, ResearchSource
 from meli.errors import MeliAPIError
 from meli.orchestrator.pricing import ProductPricer
+from meli.pricing.engine import Observation, PricingInput, calculate
+from meli.pricing.exchange import ExchangeRate
 from meli.pricing.exchange import ExchangeRate, ExchangeRateError
 from meli.pricing.fees import FeeQuote
 from test_catalog import SONY_BLACK
@@ -220,3 +222,62 @@ def test_price_without_anthropic_credentials_explains(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_products, "get_settings", lambda: settings)
     monkeypatch.setattr(cli_products, "has_anthropic_credentials", lambda s: False)
     assert "API key de Anthropic" in CliRunner().invoke(app, ["price"]).output
+
+
+def test_economic_mode_uses_the_economic_agent_and_records_the_mode(sessions, root):  # noqa: F811
+    pid = identified(sessions, root)
+    intense, economic = FakeResearch(), FakeResearch()
+    p = ProductPricer(sessions, intense, CatalogWithBuyBox(), FakeFees(), FakeRates(), min_sources=2,
+                      strategy="equilibrado", shipping_cost=0, min_attribute_confidence=0.7,
+                      skip_with_buy_box=False, economic_agent=economic)
+
+    p.price(pid, mode="economica")
+
+    assert economic.facts is not None and intense.facts is None
+    assert recommendation(sessions, pid).research_mode == "economica"
+
+
+def test_research_estimate_is_per_mode(sessions, root):  # noqa: F811
+    from meli.agents.research import RESEARCH_MODES
+
+    pid = identified(sessions, root)
+    p = pricer(sessions)
+    assert p.estimated_research_cost("economica") == RESEARCH_MODES["economica"].default_cost
+    p.price(pid)  # intensa por defecto: queda en el historial de ese modo
+    assert recommendation(sessions, pid).research_mode == "intensa"
+    assert p.estimated_research_cost("intensa") != RESEARCH_MODES["intensa"].default_cost
+    assert p.estimated_research_cost("economica") == RESEARCH_MODES["economica"].default_cost
+    assert p.estimated_research_cost("cualquiera") == p.estimated_research_cost("intensa")
+
+
+def _brand_obs(**kw):
+    base = dict(source="Funko Shop", url="https://funko.com/x", price=15.0, currency="USD", condition="new",
+                exact_match=True, local=False, brand_store=True)
+    base.update(kw)
+    return Observation(**base)
+
+
+def test_international_product_uses_the_brand_store_with_dollar_and_margin():
+    rate = ExchangeRate("USD", 1000.0, "MEP", "2026-12-07")
+    obs = [_brand_obs(),
+           Observation(source="eBay", url="https://ebay.com/a", price=3.0, currency="USD", condition="used",
+                       exact_match=True, local=False),
+           Observation(source="Amazon", url="https://amazon.com/b", price=9.0, currency="USD", condition="new",
+                       exact_match=True, local=False)]
+    result = calculate(PricingInput(condition="used", cosmetic_grade="como_nuevo", defect_severities=[],
+                                    observations=obs, usd_rate=rate, import_margin=0.30))
+    assert result.reference_new == 15 * 1000 * 1.30  # precio oficial × dólar × (1 + ganancia)
+    assert result.base_price == result.reference_new * 0.75  # sin mezclar el usado barato de eBay
+    assert result.confidence == "media"
+    assert any("tienda oficial de la marca" in s and "dólar MEP" in s for s in result.steps)
+    assert any("Ganancia recomendada" in s for s in result.steps)
+    assert all("tienda oficial" in (o.discard_reason or "") for o in obs[1:])
+
+
+def test_local_prices_still_win_over_the_brand_store():
+    rate = ExchangeRate("USD", 1000.0, "MEP", "2026-12-07")
+    obs = [_brand_obs(), Observation(source="Juguetería", url="https://j.com.ar/x", price=30000.0, currency="ARS",
+                                     condition="new", exact_match=True, local=True)]
+    result = calculate(PricingInput(condition="new", cosmetic_grade=None, defect_severities=[],
+                                    observations=obs, usd_rate=rate, import_margin=0.30))
+    assert result.reference_new == 30000.0 and not obs[0].used

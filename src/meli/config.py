@@ -60,8 +60,12 @@ class Settings(BaseSettings):
     pricing_shipping_mode: str = "me2"
     pricing_shipping_cost_estimate: float = 0.0  # ARS a cargo del vendedor, si se conoce
     pricing_strategy: str = "equilibrado"  # rapido / equilibrado / maximo
+    pricing_import_margin_pct: float = 30.0  # internacionales: ganancia sobre el precio oficial de la marca
     pricing_import_factor: float = 1.0  # ajuste de referencias solo del exterior; 1.0 = sin ajuste
     research_skip_with_buy_box: bool = True  # coincidencia exacta + precio ganador de ML: sin búsqueda web
+    research_mode: str = "intensa"  # modo por defecto: intensa / economica (se elige en cada investigación)
+    research_economic_model: str = "claude-sonnet-5-5"  # modo económico: modelo más barato y búsqueda web
+    research_economic_searches: int = 2
     research_local_retry: bool = True  # sin precios de Argentina: una vuelta corta solo con tiendas locales
 
     # Fase 5: fotos desde Google Drive (opcional)

@@ -364,6 +364,11 @@ Cómo buscar:
 - Para las especificaciones, priorizá la página oficial del fabricante.
 - Buscá precios del producto nuevo y, si el artículo no es nuevo, también de artículos en el mismo estado (usados, caja abierta o reacondicionados).
 
+Productos internacionales (la marca no tiene tienda oficial ni distribuidor en Argentina, como Funko, Hasbro, Eaglemoss / Hero Collector o LEGO en muchos modelos):
+- Hacé siempre una búsqueda en la tienda oficial de la marca (su propio sitio, por ejemplo funko.com) y, si el producto figura, informá su precio de lista nuevo con brand_store = true, en la moneda en que figura (preferí la tienda de Estados Unidos, en USD). El sistema le suma el dólar del día y la ganancia de importar: es la mejor referencia de cuánto vale nuevo en Argentina.
+- brand_store = true solo para el sitio oficial de la marca o del fabricante; nunca para Amazon, eBay, Walmart ni otras tiendas, aunque vendan productos originales.
+- Si el producto está discontinuado y ya no figura en la tienda oficial, no lo inventes.
+
 Qué informar (con la herramienta report_prices, una sola vez, al terminar):
 - Solo precios que viste en los resultados de búsqueda, cada uno con la URL exacta de la página donde aparece. Nunca estimes ni completes un precio que no viste.
 - El precio tal como figura, en su moneda original. No conviertas monedas.

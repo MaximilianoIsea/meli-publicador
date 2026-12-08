@@ -36,6 +36,33 @@ MELI_DOMAINS = [
 ]
 MAX_TURNS = 8
 LOCAL_RETRY_SEARCHES = 3
+
+
+@dataclass(frozen=True)
+class ResearchMode:
+    key: str
+    label: str
+    description: str
+    default_cost: float  # US$ estimado sin historial
+
+
+RESEARCH_MODES = {
+    "intensa": ResearchMode(
+        "intensa", "Intensa",
+        "Más búsquedas y el modelo principal; si no hay precios de Argentina, una vuelta extra solo en tiendas locales. "
+        "Conviene para coleccionables, productos importados o con pocas ventas.", 0.35),
+    "economica": ResearchMode(
+        "economica", "Económica",
+        "Pocas búsquedas, un modelo más barato y sin vuelta extra. Alcanza para productos comunes con muchas "
+        "tiendas argentinas (muebles, electrodomésticos).", 0.08),
+}
+
+
+def research_mode(key: str | None, default: str = "intensa") -> str:
+    key = (key or default or "intensa").strip().lower().replace("ó", "o")
+    return key if key in RESEARCH_MODES else "intensa"
+
+
 LOCAL_RETRY_PROMPT = (
     "No informaste ningún precio de Argentina, y los del exterior no incluyen impuestos de importación. "
     "Hacé hasta {n} búsquedas más, solo de tiendas que venden en Argentina (en español, con el nombre del "
@@ -59,6 +86,16 @@ otros países (Amazon, eBay, etc.) como respaldo, sobre todo para precios de usa
 - Para las especificaciones, priorizá la página oficial del fabricante.
 - Buscá precios del producto nuevo y, si el artículo no es nuevo, también de artículos en el \
 mismo estado (usados, caja abierta o reacondicionados).
+
+Productos internacionales (la marca no tiene tienda oficial ni distribuidor en Argentina, como \
+Funko, Hasbro, Eaglemoss / Hero Collector o LEGO en muchos modelos):
+- Hacé siempre una búsqueda en la tienda oficial de la marca (su propio sitio, por ejemplo \
+funko.com) y, si el producto figura, informá su precio de lista nuevo con brand_store = true, en \
+la moneda en que figura (preferí la tienda de Estados Unidos, en USD). El sistema le suma el dólar \
+del día y la ganancia de importar: es la mejor referencia de cuánto vale nuevo en Argentina.
+- brand_store = true solo para el sitio oficial de la marca o del fabricante; nunca para \
+Amazon, eBay, Walmart ni otras tiendas, aunque vendan productos originales.
+- Si el producto está discontinuado y ya no figura en la tienda oficial, no lo inventes.
 
 Qué informar (con la herramienta report_prices, una sola vez, al terminar):
 - Solo precios que viste en los resultados de búsqueda, cada uno con la URL exacta de la página \
@@ -103,8 +140,8 @@ REPORT_TOOL = {
                 "items": {
                     "type": "object",
                     "additionalProperties": False,
-                    "required": ["source", "url", "product_title", "price", "currency", "is_argentina", "condition",
-                                 "exact_match", "similar", "mismatch_reason"],
+                    "required": ["source", "url", "product_title", "price", "currency", "is_argentina", "brand_store",
+                                 "condition", "exact_match", "similar", "mismatch_reason"],
                     "properties": {
                         "source": {"type": "string", "description": "Nombre de la tienda o sitio"},
                         "url": {"type": "string", "description": "URL exacta de la página con el precio"},
@@ -112,6 +149,7 @@ REPORT_TOOL = {
                         "price": {"type": "number"},
                         "currency": {"type": "string", "enum": ["ARS", "USD", "EUR", "OTRA"]},
                         "is_argentina": {"type": "boolean", "description": "La tienda vende y entrega en Argentina"},
+                        "brand_store": {"type": "boolean", "description": "Es la tienda oficial de la marca o del fabricante"},
                         "condition": {"type": "string", "enum": ["new", "open_box", "used", "refurbished", "unknown"]},
                         "exact_match": {"type": "boolean"},
                         "similar": {"type": "boolean", "description": "Artículo parecido, no idéntico (solo para productos sin marca)"},
@@ -151,6 +189,7 @@ class PriceFinding(BaseModel):
     price: float
     currency: Literal["ARS", "USD", "EUR", "OTRA"]
     is_argentina: bool
+    brand_store: bool = False
     condition: Literal["new", "open_box", "used", "refurbished", "unknown"]
     exact_match: bool
     similar: bool = False

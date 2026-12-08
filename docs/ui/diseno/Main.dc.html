@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Vista previa de publicación</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#ebebeb}
+a{color:#2968c8}a:hover{color:#1f4f99}
+input:focus,textarea:focus,select:focus{outline:none;border-color:#3483fa !important;box-shadow:0 0 0 3px rgba(52,131,250,.25)}
+button:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(52,131,250,.35)}
+</style>
+</helmet>
+<div style="min-height: 1180px; background: #ebebeb; font-family: Inter, system-ui, sans-serif; color: #18181b; font-size: 14px; line-height: 1.5">
+
+  <header style="background: #ffe600; border-bottom: 1px solid rgba(0,0,0,.08)">
+    <div style="max-width: 1180px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px">
+      <a href="#" style="display: flex; align-items: center; gap: 8px; color: #18181b; text-decoration: none; font-weight: 700; font-size: 16px">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: #18181b; color: #ffe600; display: flex; align-items: center; justify-content: center; font-size: 13px">MP</span>
+        Meli Publicador
+      </a>
+      <nav aria-label="Secciones" style="display: flex; flex-wrap: wrap; gap: 4px; flex-grow: 1">
+        <a href="#" style="padding: 6px 10px; border-radius: 6px; color: rgba(0,0,0,.75); text-decoration: none">Productos</a>
+        <a href="#" aria-current="page" style="padding: 6px 10px; border-radius: 6px; color: #18181b; text-decoration: none; background: rgba(0,0,0,.08); font-weight: 600">Borradores</a>
+        <a href="#" style="padding: 6px 10px; border-radius: 6px; color: rgba(0,0,0,.75); text-decoration: none">Monitoreo</a>
+        <a href="#" style="padding: 6px 10px; border-radius: 6px; color: rgba(0,0,0,.75); text-decoration: none">Dashboard</a>
+        <a href="#" style="padding: 6px 10px; border-radius: 6px; color: rgba(0,0,0,.75); text-decoration: none">Costos</a>
+      </nav>
+      <span style="font-size: 12px; color: rgba(0,0,0,.7)">IA hoy: US$ 1,99 de 3,00</span>
+    </div>
+  </header>
+
+  <main style="max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; display: flex; flex-direction: column; gap: 20px">
+
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <nav aria-label="Ruta" style="font-size: 13px; color: #71717a; display: flex; gap: 6px">
+        <a href="#" style="color: #71717a; text-decoration: none">Borradores</a><span aria-hidden="true">/</span><span>#7 mesas_de_luz</span>
+      </nav>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+        <h1 style="margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em">Par de mesas de luz de pino</h1>
+        <span style="padding: 2px 10px; border-radius: 999px; background: #fff4e5; color: #9a3b00; font-size: 12px; font-weight: 600; border: 1px solid #ffd8a8">Borrador</span>
+        <span style="padding: 2px 10px; border-radius: 999px; background: #fff; color: #3f3f46; font-size: 12px; font-weight: 500; border: 1px solid #e4e4e7">Usado</span>
+      </div>
+      <p style="margin: 0; color: #52525b">Revisá los datos, ajustá el precio y aprobá. Nada se publica sin que escribas “publicar”.</p>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+      <section aria-label="Datos de la publicación" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+
+        <div style="background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05); padding: 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
+            <h2 style="margin: 0; font-size: 16px; font-weight: 600">Fotos</h2>
+            <span style="font-size: 13px; color: #71717a">5 fotos · la primera es la portada</span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px">
+            <div style="aspect-ratio: 1; border-radius: 8px; background: #f4f4f5; border: 2px solid #3483fa; display: flex; align-items: flex-end; padding: 6px; box-sizing: border-box; font-size: 11px; color: #3f3f46">[foto 1] Portada</div>
+            <div style="aspect-ratio: 1; border-radius: 8px; background: #f4f4f5; border: 1px solid #e4e4e7; display: flex; align-items: flex-end; padding: 6px; box-sizing: border-box; font-size: 11px; color: #52525b">[foto 2]</div>
+            <div style="aspect-ratio: 1; border-radius: 8px; background: #f4f4f5; border: 1px solid #e4e4e7; display: flex; align-items: flex-end; padding: 6px; box-sizing: border-box; font-size: 11px; color: #52525b">[foto 3]</div>
+            <div style="aspect-ratio: 1; border-radius: 8px; background: #f4f4f5; border: 1px solid #e4e4e7; display: flex; align-items: flex-end; padding: 6px; box-sizing: border-box; font-size: 11px; color: #52525b">[foto 4]</div>
+            <div style="aspect-ratio: 1; border-radius: 8px; background: #f4f4f5; border: 1px solid #e4e4e7; display: flex; align-items: flex-end; padding: 6px; box-sizing: border-box; font-size: 11px; color: #52525b">[foto 5]</div>
+          </div>
+        </div>
+
+        <div style="background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05); display: flex; flex-direction: column">
+          <div role="tablist" aria-label="Secciones del borrador" style="display: flex; gap: 4px; padding: 6px; margin: 16px 20px 0; background: #f4f4f5; border-radius: 8px; align-self: flex-start; flex-wrap: wrap">
+            <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
+              <button role="tab" aria-selected="{{ t.selected }}" onClick="{{ t.pick }}" style="{{ t.style }}">{{ t.label }}</button>
+            </sc-for>
+          </div>
+
+          <sc-if value="{{ onDatos }}" hint-placeholder-val="{{ true }}">
+            <div style="padding: 20px; display: flex; flex-direction: column; gap: 16px">
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <label for="nombre" style="font-weight: 500">Nombre de la publicación</label>
+                <input id="nombre" value="Par de mesas de luz de pino con cajón" style="height: 40px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; font: inherit; color: inherit; background: #fff">
+                <span style="font-size: 12px; color: #71717a">38 de 60 caracteres · la IA propuso 3 opciones</span>
+              </div>
+              <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+                <div style="display: flex; flex-direction: column; gap: 6px">
+                  <label for="estado" style="font-weight: 500">Estado</label>
+                  <select id="estado" style="height: 40px; padding: 0 10px; border: 1px solid #d4d4d8; border-radius: 8px; font: inherit; color: inherit; background: #fff">
+                    <option>Usado</option><option>Nuevo</option><option>Reacondicionado</option>
+                  </select>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 6px">
+                  <label for="cantidad" style="font-weight: 500">Cantidad</label>
+                  <input id="cantidad" value="1" inputmode="numeric" style="height: 40px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; font: inherit; color: inherit; background: #fff">
+                </div>
+              </div>
+              <fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px">
+                <legend style="font-weight: 500; margin-bottom: 8px">Tipo de publicación</legend>
+                <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+                  <sc-for list="{{ types }}" as="ty" hint-placeholder-count="2">
+                    <button onClick="{{ ty.pick }}" aria-pressed="{{ ty.selected }}" style="{{ ty.style }}">
+                      <span style="display: block; font-weight: 600">{{ ty.label }}</span>
+                      <span style="display: block; font-size: 12px; color: #52525b">{{ ty.hint }}</span>
+                    </button>
+                  </sc-for>
+                </div>
+              </fieldset>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ onDesc }}" hint-placeholder-val="{{ false }}">
+            <div style="padding: 20px; display: flex; flex-direction: column; gap: 6px">
+              <label for="desc" style="font-weight: 500">Descripción</label>
+              <textarea id="desc" rows="9" style="padding: 10px 12px; border: 1px solid #d4d4d8; border-radius: 8px; font: inherit; color: inherit; resize: vertical; line-height: 1.55">Par de mesas de luz de pino macizo, con un cajón cada una. Sin puerto USB.
+
+ESTADO
+Usadas, en buen estado. Pueden tener marcas leves de uso, ver fotos.
+
+[Medidas y detalles que escribió la IA a partir de tus notas]</textarea>
+              <span style="font-size: 12px; color: #71717a">La sección ESTADO la escribe el sistema, no la IA.</span>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ onAttr }}" hint-placeholder-val="{{ false }}">
+            <div style="padding: 20px">
+              <table style="width: 100%; border-collapse: collapse; font-size: 14px">
+                <tbody>
+                  <tr style="border-bottom: 1px solid #f0f0f0"><th scope="row" style="text-align: left; font-weight: 500; color: #52525b; padding: 10px 0; width: 40%">Material</th><td style="padding: 10px 0">Pino</td></tr>
+                  <tr style="border-bottom: 1px solid #f0f0f0"><th scope="row" style="text-align: left; font-weight: 500; color: #52525b; padding: 10px 0">Con USB</th><td style="padding: 10px 0">No</td></tr>
+                  <tr style="border-bottom: 1px solid #f0f0f0"><th scope="row" style="text-align: left; font-weight: 500; color: #52525b; padding: 10px 0">Cantidad de cajones</th><td style="padding: 10px 0">1</td></tr>
+                  <tr><th scope="row" style="text-align: left; font-weight: 500; color: #52525b; padding: 10px 0">Altura</th><td style="padding: 10px 0; color: #9a3b00">Falta completar</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </sc-if>
+        </div>
+
+        <div role="status" style="background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; padding: 14px 16px; display: flex; gap: 12px; align-items: flex-start">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3483fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path></svg>
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <strong style="font-weight: 600">Validado con Mercado Libre</strong>
+            <span style="color: #52525b">Sin errores. 1 aviso: completá la altura para mejorar la calidad (Estándar → Profesional).</span>
+          </div>
+        </div>
+      </section>
+
+      <aside aria-label="Precio y aprobación" style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+        <div style="background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05); padding: 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+            <h2 style="margin: 0; font-size: 16px; font-weight: 600">Precio</h2>
+            <span style="padding: 2px 10px; border-radius: 999px; background: #eaf2ff; color: #1f4f99; font-size: 12px; font-weight: 600">Precisión media</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <label for="precio" style="font-weight: 500">Precio de venta</label>
+            <div style="display: flex; align-items: center; border: 1px solid #d4d4d8; border-radius: 8px; height: 44px; padding-left: 12px; background: #fff">
+              <span aria-hidden="true" style="color: #71717a; margin-right: 6px">$</span>
+              <input id="precio" value="{{ priceText }}" onInput="{{ setPrice }}" inputmode="numeric" style="border: 0; height: 40px; flex-grow: 1; min-width: 0; font: inherit; font-size: 20px; font-weight: 600; color: inherit; background: transparent; box-shadow: none">
+            </div>
+            <span style="font-size: 12px; color: #71717a">Sugerido: $ 50.900 · 5 fuentes argentinas</span>
+          </div>
+          <dl style="margin: 0; display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #f0f0f0">
+            <div style="display: flex; justify-content: space-between; gap: 8px"><dt style="color: #52525b">{{ feeLabel }}</dt><dd style="margin: 0">− $ {{ fee }}</dd></div>
+            <div style="display: flex; justify-content: space-between; gap: 8px"><dt style="color: #52525b">Envío a tu cargo</dt><dd style="margin: 0">[ENVÍO]</dd></div>
+            <div style="display: flex; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid #f0f0f0; font-weight: 600"><dt>Recibís aprox.</dt><dd style="margin: 0; color: #00753a">$ {{ net }}</dd></div>
+          </dl>
+          <a href="#" style="font-size: 13px">Cómo se calculó el precio</a>
+        </div>
+
+        <div style="background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05); padding: 20px; display: flex; flex-direction: column; gap: 12px">
+          <h2 style="margin: 0; font-size: 16px; font-weight: 600">Aprobar</h2>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <label for="confirmar" style="font-weight: 500">Escribí “publicar” para confirmar</label>
+            <input id="confirmar" value="{{ confirm }}" onInput="{{ setConfirm }}" placeholder="publicar" autocomplete="off" style="height: 40px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; font: inherit; color: inherit; background: #fff">
+          </div>
+          <button disabled="{{ locked }}" style="{{ publishStyle }}">Aprobar y publicar</button>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <button style="flex: 1 1 120px; height: 40px; border-radius: 8px; border: 1px solid #d4d4d8; background: #fff; font: inherit; font-weight: 500; color: #18181b; cursor: pointer">Guardar cambios</button>
+            <button style="flex: 1 1 120px; height: 40px; border-radius: 8px; border: 1px solid transparent; background: transparent; font: inherit; font-weight: 500; color: #b4232f; cursor: pointer">Rechazar</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1180}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'datos', type: 'gold_special', price: '50900', confirm: '' };
+  }
+  renderVals() {
+    var s = this.state;
+    var fmt = function (n) { return Math.round(n).toLocaleString('es-AR'); };
+    var price = parseInt(String(s.price).replace(/\D/g, ''), 10) || 0;
+    var rate = s.type === 'gold_pro' ? 0.30 : 0.155;
+    var fee = price * rate;
+    var tabBase = 'height: 32px; padding: 0 14px; border-radius: 6px; border: 0; font: inherit; font-weight: 500; cursor: pointer; ';
+    var tabs = [['datos', 'Datos'], ['desc', 'Descripción'], ['attr', 'Atributos']].map(function (t) {
+      var on = s.tab === t[0];
+      return { label: t[1], selected: on ? 'true' : 'false',
+        style: tabBase + (on ? 'background: #fff; color: #18181b; box-shadow: 0 1px 2px rgba(0,0,0,.1)' : 'background: transparent; color: #52525b'),
+        pick: () => this.setState({ tab: t[0] }) };
+    }, this);
+    var typeBase = 'text-align: left; padding: 12px; border-radius: 10px; font: inherit; color: #18181b; cursor: pointer; background: #fff; ';
+    var types = [['gold_special', 'Clásica', 'Comisión menor, sin cuotas sin interés'], ['gold_pro', 'Premium', 'Más exposición y cuotas sin interés']].map(function (t) {
+      var on = s.type === t[0];
+      return { label: t[1], hint: t[2], selected: on ? 'true' : 'false',
+        style: typeBase + (on ? 'border: 2px solid #3483fa; background: #f3f8ff' : 'border: 1px solid #d4d4d8'),
+        pick: () => this.setState({ type: t[0] }) };
+    }, this);
+    var locked = s.confirm.trim().toLowerCase() !== 'publicar';
+    return {
+      tabs: tabs, types: types,
+      onDatos: s.tab === 'datos', onDesc: s.tab === 'desc', onAttr: s.tab === 'attr',
+      priceText: s.price,
+      setPrice: (e) => this.setState({ price: e.target.value }),
+      feeLabel: 'Comisión ' + (s.type === 'gold_pro' ? 'Premium (ej. 30 %)' : 'Clásica (ej. 15,5 %)'),
+      fee: fmt(fee), net: fmt(price - fee),
+      confirm: s.confirm,
+      setConfirm: (e) => this.setState({ confirm: e.target.value }),
+      locked: locked,
+      publishStyle: 'height: 44px; border-radius: 8px; border: 0; font: inherit; font-weight: 600; ' +
+        (locked ? 'background: #e4e4e7; color: #71717a; cursor: not-allowed' : 'background: #3483fa; color: #fff; cursor: pointer')
+    };
+  }
+}
+</script>
+</body>
+</html>

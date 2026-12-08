@@ -360,7 +360,7 @@ def create_app(services: Services | None = None, login_secret: str | None = None
         update_notes_file(folder, values)
         return reflow_page(request, product_id)
 
-    def estimate_for(kind: str, product_id: int | None) -> float:
+    def estimate_for(kind: str, product_id: int | None, mode: str | None = None) -> float:
         workflow = tools(app)["workflow"]
         sessions = svc(app).sessions
         if kind == "ordenar":
@@ -380,9 +380,9 @@ def create_app(services: Services | None = None, login_secret: str | None = None
             pricer = workflow._pricer
             if pricer is None:
                 raise RuntimeError("Para investigar precios falta la API key de Anthropic: ./meli setup")
-            return pricer.estimated_research_cost() if pricer.needs_research(product_id) else 0.0
+            return pricer.estimated_research_cost(mode) if pricer.needs_research(product_id) else 0.0
         if kind == "investigar_de_nuevo":
-            return workflow._pricer.estimated_research_cost()
+            return workflow._pricer.estimated_research_cost(mode)
         if kind == "preparar":
             settings = svc(app).settings
             return _TEXT_USAGE.cost(settings.listing_model or settings.vision_model) \
@@ -391,16 +391,27 @@ def create_app(services: Services | None = None, login_secret: str | None = None
 
     async def launch(request: Request, kind: str, product_id: int | None, back: str, label: str) -> HTMLResponse:
         data = await form(request)
-        estimate = estimate_for(kind, product_id)
         settings = svc(request).settings
+        modes = None
+        mode = None
+        if kind in ("investigar", "investigar_de_nuevo"):
+            from meli.agents.research import RESEARCH_MODES, research_mode
+
+            mode = research_mode(first(data, "modo"), settings.research_mode)
+            if kind == "investigar_de_nuevo" or tools(request)["workflow"]._pricer.needs_research(product_id):
+                modes = [(m.key, m.label, m.description, estimate_for(kind, product_id, m.key), m.key == mode)
+                         for m in RESEARCH_MODES.values()]
+        estimate = estimate_for(kind, product_id, mode)
         budget = check_budget(svc(request).sessions, settings.ai_daily_budget_usd, estimate)
         if first(data, "confirm") != "1" or (budget.over and first(data, "superar") != "1"):
             action = f"/producto/{product_id}/tarea" if product_id else f"/tareas/{kind}"
             fields = {"kind": kind} if product_id else {}
             return render("Confirmar", pages.confirm_task(label, KIND_LABELS.get(kind.removesuffix("_de_nuevo"), kind),
                                                           estimate, budget.message(), budget.over, action, fields,
-                                                          csrf(request), back))
+                                                          csrf(request), back, modes))
         real_kind, params = (("investigar", {"fresh": True}) if kind == "investigar_de_nuevo" else (kind, {}))
+        if mode:
+            params = {**params, "mode": mode}
         tools(request)["queue"].enqueue(real_kind, product_id, params, estimate)
         return RedirectResponse("/tareas", status_code=303)
 

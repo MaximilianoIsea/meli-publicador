@@ -164,13 +164,17 @@ def build_identifier(services: Services) -> ProductIdentifier:
 def build_pricer(services: Services, client: anthropic.Anthropic | None = None) -> ProductPricer:
     """Requiere la cuenta de ML (comisiones y precio del catálogo) y credenciales de Anthropic."""
     settings = services.settings
+    client = client or _anthropic_client(settings)
     agent = ResearchAgent(
-        client or _anthropic_client(settings),
+        client,
         model=settings.research_model or settings.vision_model,
         effort=settings.research_effort,
         max_searches=settings.research_max_searches,
         local_retry=settings.research_local_retry,
     )
+    # Modo económico: modelo más barato, esfuerzo bajo, pocas búsquedas y sin la vuelta extra local
+    economic = ResearchAgent(client, model=settings.research_economic_model, effort="low",
+                             max_searches=settings.research_economic_searches, local_retry=False)
     fees = FeeCalculator(
         services.meli,
         settings.meli_site_id,
@@ -190,7 +194,10 @@ def build_pricer(services: Services, client: anthropic.Anthropic | None = None) 
         min_attribute_confidence=settings.min_attribute_confidence,
         research_cache_hours=settings.research_cache_hours,
         import_factor=settings.pricing_import_factor,
+        import_margin_pct=settings.pricing_import_margin_pct,
         skip_with_buy_box=settings.research_skip_with_buy_box,
+        economic_agent=economic,
+        default_mode=settings.research_mode,
     )
 
 
@@ -272,7 +279,8 @@ def build_job_queue(services: Services, workflow=None):
 
     def investigar(product_id, params, progress):
         progress("Buscando precios en la web y en Mercado Libre...")
-        report = need(workflow._pricer, "investigar precios").price(product_id, fresh=bool(params.get("fresh")))
+        report = need(workflow._pricer, "investigar precios").price(product_id, fresh=bool(params.get("fresh")),
+                                                                           mode=params.get("mode"))
         lines = [report.message or "Precio calculado."] + reflow_lines(product_id)
         if settings.auto_prepare and report.price:
             texts = workflow._listings.needs_texts(product_id)

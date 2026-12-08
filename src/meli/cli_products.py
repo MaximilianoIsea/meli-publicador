@@ -263,7 +263,10 @@ def _run_questions(settings: Settings, quiet: bool = False) -> list[ProductQuest
     return pending
 
 
-def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False, fresh: bool = False) -> None:
+def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False, fresh: bool = False,
+               mode: str | None = None) -> None:
+    from meli.agents.research import RESEARCH_MODES, research_mode
+
     with open_pricer(settings) as pricer:
         if pricer is None:
             return
@@ -273,10 +276,17 @@ def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False, fre
             return
         to_research = targets if fresh else [pid for pid in targets if pricer.needs_research(pid)]
         if to_research:
-            estimate = len(to_research) * pricer.estimated_research_cost()
+            if mode is None and not yes:
+                typer.echo("Modos de búsqueda:")
+                for m in RESEARCH_MODES.values():
+                    cost = len(to_research) * pricer.estimated_research_cost(m.key)
+                    typer.echo(f"  {m.key:<10} ≈ US$ {cost:.2f}  {m.description}")
+                mode = typer.prompt("¿Qué modo usamos?", default=pricer.default_mode)
+            mode = research_mode(mode, pricer.default_mode)
+            estimate = len(to_research) * pricer.estimated_research_cost(mode)
             reused = len(targets) - len(to_research)
             typer.echo(
-                f"Investigar {len(to_research)} producto(s) ≈ US$ {estimate:.2f}"
+                f"Investigar {len(to_research)} producto(s), búsqueda {RESEARCH_MODES[mode].label.lower()}, ≈ US$ {estimate:.2f}"
                 + (f" ({reused} reusan una investigación vigente, sin costo)" if reused else "")
             )
             if not yes and not confirm("¿Seguimos?", default=True):
@@ -289,7 +299,7 @@ def _run_price(settings: Settings, ids: list[int] | None, yes: bool = False, fre
         try:
             for product_id in targets:
                 typer.echo(f"  #{product_id} ...", nl=False)
-                report = pricer.price(product_id, fresh=fresh)
+                report = pricer.price(product_id, fresh=fresh, mode=mode)
                 price = f" · {ars(report.price)}" if report.price else ""
                 typer.echo(f" {report.folder}: {_status(report.status)}{price}")
                 if report.message:
@@ -399,12 +409,14 @@ def register(app: typer.Typer) -> None:
         ids: list[int] = typer.Argument(None, help="Números de producto. Sin números: todos los identificados pendientes."),
         si: bool = typer.Option(False, "--si", help="Investiga sin pedir confirmación del costo."),
         de_nuevo: bool = typer.Option(False, "--investigar-de-nuevo", help="No reusa la investigación vigente (se paga de nuevo)."),
+        modo: str = typer.Option(None, "--modo", help="intensa (más búsquedas, más precisa) o economica (más barata). "
+                                 "Sin indicarlo, pregunta mostrando el costo de cada uno."),
     ) -> None:
         """Investiga precios en la web y en Mercado Libre y recomienda un precio con su explicación."""
         if de_nuevo and not ids:
             typer.secho("Con --investigar-de-nuevo indicá los números de producto (para no pagar todo de nuevo).", fg="yellow")
             raise typer.Exit(1)
-        _run_price(_settings(), ids, si, de_nuevo)
+        _run_price(_settings(), ids, si, de_nuevo, modo)
 
     @app.command()
     def process(
@@ -606,7 +618,8 @@ def _print_pricing(rec) -> None:
         mark = "✓" if src.used else "✗"
         original = _money(src.original_price, src.currency)
         converted = f" = {ars(src.converted_price_ars)}" if src.currency != "ARS" and src.converted_price_ars else ""
-        typer.echo(f"    {mark} {src.source[:40]:<40} {src.condition:<11} {original}{converted}")
+        name = (src.source[:24] + " (tienda oficial)") if src.brand_store else src.source[:40]
+        typer.echo(f"    {mark} {name:<40} {src.condition:<11} {original}{converted}")
         if src.url:
             typer.echo(f"        {src.url}")
         if src.discard_reason:

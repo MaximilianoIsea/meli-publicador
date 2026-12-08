@@ -55,6 +55,7 @@ class Observation:
     official: bool = False  # proviene de la API oficial de Mercado Libre
     local: bool | None = None  # la tienda vende en Argentina; None = deducirlo de la moneda
     similar: bool = False  # artículo parecido (solo cuenta para productos sin marca)
+    brand_store: bool = False  # tienda oficial de la marca (precio de lista)
     # Completados por el motor
     exchange_rate: float | None = None
     price_ars: float | None = None
@@ -83,6 +84,8 @@ class PricingInput:
     # Multiplica las referencias que solo son del exterior (impuestos y envío de importación).
     # 1.0 = sin ajuste; calibralo comparando con ventas reales en Argentina.
     import_factor: float = 1.0
+    # Productos internacionales: ganancia sobre el precio oficial de la marca convertido (0.30 = 30 %)
+    import_margin: float = 0.0
 
 
 @dataclass
@@ -98,7 +101,7 @@ class PricingResult:
 
 CONFIDENCE_LABELS = {
     "alta": "alta (precios de Argentina del mismo producto)",
-    "media": "media (pocos precios de Argentina, o artículos parecidos)",
+    "media": "media (pocos precios de Argentina, artículos parecidos o precio oficial de la marca con importación)",
     "baja": "baja (solo precios del exterior o sin precios): revisalo antes de publicar",
 }
 
@@ -195,11 +198,28 @@ def calculate(data: PricingInput) -> PricingResult:
         return kept
 
     new_local = take(pool(True, ("new",)))
-    new_intl = take(pool(False, ("new",))) if not new_local else []
+    # Producto internacional: el precio de lista de la tienda oficial de la marca, con el dólar del día y
+    # la ganancia de importar, es la referencia de nuevo (mejor que Amazon o eBay sin importación)
+    brand_group = [o for o in pool(False, ("new",)) if o.brand_store] if not new_local else []
+    brand_new = take(brand_group) if brand_group else []
+    new_intl = take([o for o in pool(False, ("new",)) if not o.brand_store]) if not new_local and not brand_new else []
     reference_new = None
     if new_local:
         reference_new = statistics.median(new_local)
         steps.append(f"Referencia de nuevo: mediana de {len(new_local)} precio(s) en Argentina = {ars(reference_new)}.")
+    elif brand_new:
+        reference_new = statistics.median(brand_new)
+        listed = ", ".join(f"{o.source} {o.currency} {o.price:,.2f}" for o in brand_group if o.used)
+        rate = (f" × dólar MEP {ars(data.usd_rate.rate)} del {data.usd_rate.quoted_at}"
+                if data.usd_rate and any(o.currency == "USD" for o in brand_group if o.used) else "")
+        steps.append(f"Producto internacional: precio en la tienda oficial de la marca ({listed}){rate} = {ars(reference_new)}.")
+        if data.import_factor != 1.0:
+            reference_new *= data.import_factor
+            steps.append(f"Ajuste por importación (PRICING_IMPORT_FACTOR): × {data.import_factor} = {ars(reference_new)}.")
+        if data.import_margin:
+            reference_new *= 1 + data.import_margin
+            steps.append(f"Ganancia recomendada de un importado (PRICING_IMPORT_MARGIN_PCT): + {data.import_margin * 100:g} % "
+                         f"= {ars(reference_new)}. Es la referencia de cuánto vale nuevo en Argentina.")
     elif new_intl:
         reference_new = statistics.median(new_intl)
         steps.append(f"Referencia de nuevo: mediana de {len(new_intl)} precio(s) internacionales = {ars(reference_new)}.")
@@ -217,7 +237,7 @@ def calculate(data: PricingInput) -> PricingResult:
     if data.condition != "new":
         comparable = take(pool(True, (data.condition,)))
         comparable_local = bool(comparable)
-        if not comparable:
+        if not comparable and not brand_new:  # con el precio oficial, los usados del exterior no suman
             comparable = take(pool(False, (data.condition,)))
 
     # 5. valuación por estado, combinada con los comparables
@@ -258,6 +278,9 @@ def calculate(data: PricingInput) -> PricingResult:
             continue
         if not o.is_local and ((o.condition == "new" and new_local) or (o.condition == data.condition and comparable_local)):
             o.discard_reason = "Hay precios en Argentina: los internacionales no se usan como referencia."
+        elif not o.is_local and brand_new and o.condition in ("new", data.condition):
+            o.discard_reason = ("Hay precio de la tienda oficial de la marca: se usa ese, con el dólar del día y la "
+                                "ganancia de importar (este precio del exterior no incluye la importación).")
         else:
             o.discard_reason = f"No es comparable con un artículo {label}."
 
@@ -286,6 +309,8 @@ def calculate(data: PricingInput) -> PricingResult:
         confidence = "alta"
     else:
         confidence = "media"
+    if brand_new and base and confidence == "baja":
+        confidence = "media"  # precio oficial de la marca: referencia firme, con la ganancia como supuesto
     if buy_box and base:
         confidence = "alta"  # precio ganador del catálogo: referencia oficial de Mercado Libre
     steps.append(f"Precisión del precio: {CONFIDENCE_LABELS[confidence]}.")
