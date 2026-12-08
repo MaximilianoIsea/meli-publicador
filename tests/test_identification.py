@@ -258,3 +258,33 @@ def test_legacy_fingerprint_is_migrated_without_paying_a_new_analysis(sessions, 
         assert p.status != ProductStatus.PENDING_ANALYSIS
         assert p.fingerprint != "legacy"
         assert all(row.fingerprint == p.fingerprint for row in [*p.analyses, *p.identifications])
+
+
+class CatalogByCategory(FakeCatalog):
+    """Devuelve la categoría pedida (para probar la elección del vendedor)."""
+
+    def category(self, category_id):
+        names = {"MLA3697": "Auriculares", "MLA1631": "Mesas de luz"}
+        if category_id not in names:
+            raise MeliAPIError("GET", f"/categories/{category_id}", 404, "not_found", "no")
+        return {**CATEGORY, "id": category_id, "name": names[category_id],
+                "path_from_root": [{"id": "MLA1574", "name": "Hogar"}, {"id": category_id, "name": names[category_id]}]}
+
+
+def test_seller_chosen_category_overrides_the_predictor(sessions, root):
+    pid = analyzed_product(sessions, root, vision_result())
+    ident = identifier(sessions, CatalogByCategory(by_text=[SONY_SILVER, SONY_BLACK]))
+    ident.identify(pid)
+    assert get(sessions, pid).identifications[-1].category_id == "MLA3697"
+
+    with sessions.begin() as session:
+        session.get(Product, pid).category_override = "MLA1631"
+    ident.identify(pid)
+    chosen = get(sessions, pid).identifications[-1]
+    assert chosen.category_id == "MLA1631" and chosen.category_path == ["Hogar", "Mesas de luz"]
+
+    options = ident.category_options(pid, "mesa de luz")
+    assert options and options[0]["path"][-1]  # predictor + ruta de cada categoría
+    assert ident.category_label("MLA1631") == ["Hogar", "Mesas de luz"]
+    with pytest.raises(MeliAPIError):
+        ident.category_label("MLA999")

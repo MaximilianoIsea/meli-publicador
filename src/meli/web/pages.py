@@ -341,7 +341,8 @@ def product_page(product: Product, ident, rec: PriceRecommendation | None, listi
 <p>{chip(label, cls)}{chip("#" + str(product.id))}{chip(product.folder_path)}</p>{error}
 <div class="pgrid"><div class="photos-a card"><div class="photos">{photos}</div>{f'<ul class="muted">{issues}</ul>' if issues else ""}</div>
 <div class="side"><div class="card">{price or '<p class="muted">Todavía sin precio.</p>'}{buttons}{listing_box}</div></div>
-<div class="main">{form}{how}<div class="card"><h2>Datos</h2><table>{data}</table>{f'<ul>{reasons}</ul>' if reasons else ""}</div></div></div>"""
+<div class="main">{form}{how}<div class="card"><h2>Datos</h2><table>{data}</table>
+{f'<p><a href="/producto/{product.id}/categoria">Cambiar la categoría de Mercado Libre</a>{" (elegida por vos)" if product.category_override else ""}</p>' if ident else ""}{f'<ul>{reasons}</ul>' if reasons else ""}</div></div></div>"""
 
 
 def research_modes(modes: list[tuple[str, str, str, float, bool]]) -> str:
@@ -720,3 +721,28 @@ def dashboard(d, charts) -> str:
     return (f'<h1>Dashboard</h1><nav class="filters" aria-label="Período">{filters}</nav>{hero}'
             f'<div class="tiles">{tiles}</div><div style="height:14px"></div>'
             f'<div class="grid two"><div>{visits}{spend}</div><div>{stages}</div></div>{table}')
+
+
+def category_page(product: Product, current: list[str], options: list[dict], query: str, csrf: str) -> str:
+    """Elegir la categoría de Mercado Libre: las sugeridas para el producto o las de una búsqueda."""
+    rows = "".join(
+        f'<label class="option"><input type="radio" name="category_id" value="{e(o["id"])}"{" checked" if i == 0 else ""}>'
+        f'<span><strong>{e(o["name"])}</strong> <span class="chip">{e(o["id"])}</span><br>'
+        f'<span class="muted">{e(" > ".join(o["path"]))}</span></span></label>'
+        for i, o in enumerate(options))
+    choose = (f'<form method="post" action="/producto/{product.id}/categoria">{hidden(csrf)}'
+              f'<fieldset class="options"><legend>{"Resultados" if query else "Sugeridas por Mercado Libre"}</legend>{rows}</fieldset>'
+              '<p><button>Usar esta categoría</button></p></form>') if options else \
+        '<p class="muted">No hay categorías para mostrar: probá buscando con otras palabras.</p>'
+    back_to_suggested = (f'<form method="post" action="/producto/{product.id}/categoria">{hidden(csrf, category_id="")}'
+                         '<button class="secondary">Volver a la sugerida por Mercado Libre</button></form>'
+                         if product.category_override else "")
+    return f"""<div class="card" style="max-width:720px"><h1>Categoría</h1><p>#{product.id} {e(product_name(product))}</p>
+<p>Actual: <strong>{e(" > ".join(current) or "sin categoría")}</strong>{" (elegida por vos)" if product.category_override else ""}</p>
+<form method="get" action="/producto/{product.id}/categoria" class="row"><div class="grow">
+<label for="q">Buscar categoría</label><input id="q" name="q" value="{e(query)}" placeholder="ej. mesa de luz"></div>
+<div><label>&nbsp;</label><button class="secondary">Buscar</button></div></form>
+{choose}{back_to_suggested}
+<p class="muted">Cambiarla es gratis: se vuelve a identificar en Mercado Libre y el precio se recalcula con la investigación que ya tenés
+(cambian la comisión y los datos que pide la categoría).</p>
+<p><a href="/producto/{product.id}">← Volver al producto</a></p></div>"""

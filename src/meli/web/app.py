@@ -683,6 +683,34 @@ def create_app(services: Services | None = None, login_secret: str | None = None
         tools(request)["workflow"].set_condition(product_id, condition)
         return reflow_page(request, product_id)
 
+    @app.get("/producto/{product_id}/categoria", response_class=HTMLResponse)
+    def panel_category(request: Request, product_id: int, q: str = ""):
+        workflow = tools(request)["workflow"]
+        with svc(request).sessions() as session:
+            product = session.get(Product, product_id)
+            if product is None:
+                raise HTTPException(404, "No existe ese producto.")
+            ident = session.scalars(select(CatalogIdentification).where(CatalogIdentification.product_id == product_id)
+                                    .order_by(CatalogIdentification.id.desc())).first()
+            current = list(ident.category_path or []) if ident else []
+            body_product = product
+        try:
+            options = workflow.category_options(product_id, q.strip() or None)
+        except MeliAPIError as exc:
+            return render("Categoría", f'<div class="card bad">Mercado Libre no respondió ({exc.status_code}). Probá de nuevo.</div>', 502)
+        return render("Categoría", pages.category_page(body_product, current, options, q.strip(), csrf(request)))
+
+    @app.post("/producto/{product_id}/categoria", response_class=HTMLResponse)
+    async def panel_set_category(request: Request, product_id: int):
+        data = await form(request)
+        try:
+            report = tools(request)["workflow"].set_category(product_id, first(data, "category_id") or None)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return render("Recalculado", pages.reflow_result(report.steps, product_id, report.listing_id, csrf(request),
+                                                         report.research_cost if report.needs_research else None,
+                                                         getattr(report, "needs_texts", False)))
+
     @app.post("/producto/{product_id}/codigo", response_class=HTMLResponse)
     async def panel_barcode(request: Request, product_id: int):
         data = await form(request)

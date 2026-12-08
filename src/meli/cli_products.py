@@ -438,6 +438,39 @@ def register(app: typer.Typer) -> None:
         _run_organize(settings, None, si)
         _run_pipeline(settings, reintentar, si)
 
+    @app.command("categoria")
+    def categoria(
+        product_id: int = typer.Argument(..., help="Número de producto."),
+        codigo: str = typer.Argument(None, help="Código de la categoría a usar (ej. MLA1234)."),
+        buscar: str = typer.Option(None, "--buscar", help="Buscar categorías por texto, ej. \"mesa de luz\"."),
+        sugerida: bool = typer.Option(False, "--sugerida", help="Volver a la categoría que sugiere Mercado Libre."),
+    ) -> None:
+        """Muestra o cambia la categoría de Mercado Libre de un producto (gratis, sin IA)."""
+        from meli.services import build_workflow
+
+        with _linked_services(_settings(), "consultar categorías") as services:
+            if services is None:
+                raise typer.Exit(1)
+            workflow = build_workflow(services)
+            if not codigo and not sugerida:
+                options = workflow.category_options(product_id, buscar)
+                if not options:
+                    typer.echo("Mercado Libre no sugirió categorías. Probá con --buscar \"texto\".")
+                    return
+                typer.echo("Categorías posibles:" if not buscar else f"Categorías para \"{buscar}\":")
+                for o in options:
+                    typer.echo(f"  {o['id']:<10} {' > '.join(o['path'])}")
+                typer.echo(f"Para usar una: ./meli categoria {product_id} <código>")
+                return
+            try:
+                report = workflow.set_category(product_id, None if sugerida else codigo)
+            except ValueError as exc:
+                typer.secho(str(exc), fg="red")
+                raise typer.Exit(1) from exc
+            for step in report.steps:
+                typer.echo(f"  • {step}")
+            typer.echo(f"Detalle: ./meli show {product_id}")
+
     @app.command()
     def products() -> None:
         """Lista los productos registrados y su estado."""
@@ -569,7 +602,10 @@ def _print_product(p: Product) -> None:
 def _print_identification(ident) -> None:
     typer.echo("\nMercado Libre:")
     if ident.category_id:
-        typer.echo(f"  Categoría:        {' > '.join(ident.category_path)} ({ident.category_id})")
+        product = getattr(ident, "product", None)
+        chosen = " · elegida por vos" if product is not None and product.category_override else ""
+        typer.echo(f"  Categoría:        {' > '.join(ident.category_path)} ({ident.category_id}{chosen})")
+        typer.echo(f"                    ¿No es la correcta? ./meli categoria {ident.product_id}")
     typer.echo(f"  Catálogo:         {MATCH_LABELS.get(ident.match_level, ident.match_level)}")
     if ident.catalog_product_id:
         typer.echo(f"                    {ident.catalog_product_name} ({ident.catalog_product_id})")

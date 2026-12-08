@@ -81,6 +81,8 @@ class Product(Base):
     seller_notes: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # Huella de info.txt (sin costo ni peso): si cambia se recalcula sin volver a analizar las fotos
     notes_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Categoría de ML elegida por el vendedor (corrige al predictor); no cambia la investigación de precio
+    category_override: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     # Resultado consolidado del último análisis
     detected_product: Mapped[str | None] = mapped_column(String(255), nullable=True)

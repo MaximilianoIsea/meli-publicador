@@ -177,6 +177,10 @@ Con la cuenta vinculada, `./meli process` (o `./meli identify`) confirma cada pr
    - cuáles pueden ser obligatorios según el resto de la publicación;
    - si se publica obligatoriamente en catálogo.
 
+Si la categoría que sugiere Mercado Libre no es la correcta, cambiala con `./meli categoria <número>`
+o desde la web ("Cambiar la categoría" en el producto): es gratis y el precio se recalcula sin
+volver a investigar.
+
 `./meli show <número>` muestra la categoría, el producto del catálogo y cada atributo
 con su origen (catálogo, fotos o estado).
 
@@ -473,7 +477,8 @@ Todos se ejecutan como `./meli <comando>`.
 | `meli scan` | Solo escanea (detecta carpetas y fotos nuevas, sin IA) |
 | `meli analyze [números]` | Analiza los pendientes, o los indicados (`--reintentar` incluye los que fallaron) |
 | `meli identify [números]` | Confirma en Mercado Libre: categoría, producto del catálogo, estados admitidos y atributos obligatorios (requiere la cuenta vinculada) |
-| `meli price [números]` | Investiga precios (web + Mercado Libre) y recomienda un precio con su explicación |
+| `meli price [números]` | Investiga precios (web + Mercado Libre) y recomienda un precio con su explicación (`--modo intensa` o `economica`) |
+| `meli categoria <número> [código]` | Muestra las categorías posibles de Mercado Libre (`--buscar "texto"`) o fija la elegida; `--sugerida` vuelve a la del predictor. Gratis |
 | `meli pendientes` | Lista lo que falta en cada producto y actualiza `productos/_PENDIENTES.txt` |
 | `meli completar [números]` | Te pregunta lo que falta producto por producto y lo guarda en cada `info.txt` |
 | `meli costs` | Costo estimado de la IA (análisis de fotos e investigación de precios) |

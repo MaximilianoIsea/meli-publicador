@@ -109,11 +109,12 @@ class ProductIdentifier:
             fingerprint, condition, folder = product.fingerprint, product.condition, product.folder_path
             notes_hash = product.notes_hash
             declared = (product.seller_notes or {}).get("extra") or {}
+            override = product.category_override
             # Marca y número de colección declarados (preguntas) se usan para buscar en el catálogo
             result = with_declared(result, product.seller_notes or {}, local_barcode(product))
 
         try:
-            data = self._lookup(result, condition, declared)
+            data = self._lookup(result, condition, declared, override)
         except MeliAPIError as exc:
             message = f"Error consultando Mercado Libre ({exc.status_code}): {exc.message or exc.error}"
             with self._sessions.begin() as session:
@@ -134,12 +135,17 @@ class ProductIdentifier:
             return IdentificationReport(product_id, folder, product.status)
 
     # ------------------------------------------------------------------
-    def _lookup(self, result: VisionResult, condition: str | None, declared: dict | None = None) -> dict:
+    def _lookup(self, result: VisionResult, condition: str | None, declared: dict | None = None,
+                category_override: str | None = None) -> dict:
         reasons: list[str] = []
         seen = seen_attributes(result)
 
         predictions = self._catalog.predict_category(category_query(result)) if category_query(result) else []
         top = predictions[0] if predictions else None
+        if category_override:
+            # El vendedor eligió la categoría: manda sobre el predictor
+            chosen = next((p for p in predictions if p.get("category_id") == category_override), None)
+            top = chosen or {"category_id": category_override, "domain_id": None}
 
         candidates, by_gtin = [], False
         by_name = {normalize_key(k): v for k, v in (declared or {}).items()}
@@ -240,6 +246,34 @@ class ProductIdentifier:
             )
         data["review_reasons"] = reasons
         return data
+
+    def category_options(self, product_id: int, query: str | None = None, limit: int = 8) -> list[dict]:
+        """Categorías posibles para elegir: las del predictor de ML para el producto o para un texto buscado."""
+        if not query:
+            with self._sessions() as session:
+                product = session.get(Product, product_id)
+                analysis = session.scalars(
+                    select(VisionAnalysis)
+                    .where(VisionAnalysis.product_id == product_id, VisionAnalysis.fingerprint == product.fingerprint)
+                    .order_by(VisionAnalysis.id.desc())
+                ).first()
+                if analysis is None:
+                    return []
+                query = category_query(with_declared(load_vision_result(analysis.result), product.seller_notes or {}))
+        options, seen = [], set()
+        for p in self._catalog.predict_category(query, limit=limit) if query else []:
+            if p.get("category_id") in seen:
+                continue
+            seen.add(p["category_id"])
+            category = self._safe(self._catalog.category, p["category_id"]) or {}
+            path = [c.get("name", "") for c in category.get("path_from_root") or []] or [p.get("category_name", "")]
+            options.append({"id": p["category_id"], "name": p.get("category_name") or path[-1], "path": path})
+        return options
+
+    def category_label(self, category_id: str) -> list[str]:
+        """Ruta de la categoría; MeliAPIError si no existe."""
+        category = self._catalog.category(category_id)
+        return [c.get("name", "") for c in category.get("path_from_root") or []] or [category.get("name", category_id)]
 
     @staticmethod
     def _safe(call, *args):

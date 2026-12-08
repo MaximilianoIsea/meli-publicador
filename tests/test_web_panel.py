@@ -54,6 +54,17 @@ class FakeWorkflow:
     def choose_catalog(self, product_id, catalog_id):
         self.calls.append(("catalogo", product_id, catalog_id))
 
+    def category_options(self, product_id, query=None):
+        self.calls.append(("opciones", product_id, query))
+        return [{"id": "MLA1631", "name": "Mesas de luz", "path": ["Hogar", "Muebles", "Mesas de luz"]},
+                {"id": "MLA1584", "name": "Veladores", "path": ["Hogar", "Iluminación", "Veladores"]}]
+
+    def set_category(self, product_id, category_id):
+        if category_id and not category_id.startswith("MLA"):
+            raise ValueError("La categoría tiene que ser un código como MLA1234.")
+        self.calls.append(("categoria", product_id, category_id))
+        return ReflowReport(product_id, steps=["Categoría cambiada."])
+
     def reflow(self, product_id, allow_research=False, allow_texts=False):
         self.calls.append(("reflow", product_id, allow_research))
         return ReflowReport(product_id, steps=["Recalculado (sin IA)."], needs_research=not allow_research,
@@ -261,3 +272,13 @@ def test_research_offers_intense_and_economic_modes_with_their_cost(panel):
     panel.web.post(url, data={"csrf": CSRF, "kind": "investigar_de_nuevo", "confirm": "1", "modo": "economica"})
     panel.queue.run_next()
     assert panel.ran[-1] == ("investigar", panel.pid, {"fresh": True, "mode": "economica"})
+
+
+def test_seller_can_change_the_category_from_the_panel(panel):
+    page = panel.web.get(f"/producto/{panel.pid}/categoria?q=mesa de luz")
+    assert "Mesas de luz" in page.text and 'value="MLA1631" checked' in page.text
+    assert ("opciones", panel.pid, "mesa de luz") in panel.workflow.calls
+    done = panel.web.post(f"/producto/{panel.pid}/categoria", data={"csrf": CSRF, "category_id": "MLA1631"})
+    assert "Categoría cambiada" in done.text and ("categoria", panel.pid, "MLA1631") in panel.workflow.calls
+    assert panel.web.post(f"/producto/{panel.pid}/categoria", data={"csrf": CSRF, "category_id": "xx"}).status_code == 400
+    assert "Cambiar la categoría" in panel.web.get(f"/producto/{panel.pid}").text

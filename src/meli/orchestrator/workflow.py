@@ -6,12 +6,14 @@ y borrador. Si el precio necesitara una investigación nueva, no se paga sola: s
 costo estimado y hace falta confirmarla (`allow_research=True`).
 """
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from meli.db.models import Product
+from meli.errors import MeliAPIError
 from meli.ingest.notes import update_notes_file
 from meli.ingest.scanner import FolderScanner
 from meli.orchestrator.analysis import ProductAnalyzer
@@ -55,6 +57,27 @@ class Workflow:
 
     def choose_catalog(self, product_id: int, catalog_product_id: str | None) -> None:
         self._write(product_id, {"catalogo": catalog_product_id or "ninguno"})
+
+    def category_options(self, product_id: int, query: str | None = None) -> list[dict]:
+        return self._identifier.category_options(product_id, query)
+
+    def set_category(self, product_id: int, category_id: str | None) -> ReflowReport:
+        """Fija la categoría de ML (None = volver a la sugerida). Gratis: reidentifica y recalcula el precio
+        reusando la investigación vigente (cambian la comisión y los atributos que pide la categoría)."""
+        category_id = (category_id or "").strip().upper() or None
+        if category_id:
+            if not re.fullmatch(r"[A-Z]{3}\d+", category_id):
+                raise ValueError("La categoría tiene que ser un código como MLA1234.")
+            try:
+                self._identifier.category_label(category_id)
+            except MeliAPIError as exc:
+                raise ValueError(f"Mercado Libre no reconoce la categoría {category_id}.") from exc
+        with self._sessions.begin() as session:
+            session.get(Product, product_id).category_override = category_id
+        self._identifier.identify(product_id)
+        report = self.reflow(product_id)
+        report.steps.insert(0, "Categoría cambiada: identificación actualizada en Mercado Libre (gratis).")
+        return report
 
     def set_answer(self, product_id: int, key: str, value: str) -> None:
         self._write(product_id, {key: value.strip()})
