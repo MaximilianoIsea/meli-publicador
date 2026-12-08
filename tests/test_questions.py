@@ -75,7 +75,7 @@ def test_answered_questions_are_not_asked_again(sessions, root):  # noqa: F811
     pid = ready(sessions, root, MESA, notes="estado: usado\nAltura: 55 cm\nmaterial: pino\ncosto: 1000\npeso: 5 kg",
                 catalog=FurnitureCatalog())
     keys = {q.key for q in questions(sessions, root, pid).questions}
-    assert keys == {"Requiere ensamblado"}
+    assert keys == {"Requiere ensamblado", "Modelo"}  # sin marca: el modelo lo decide el vendedor
 
 
 def test_seller_answers_fill_category_attributes(sessions, root):  # noqa: F811
@@ -207,3 +207,19 @@ def test_collection_number_is_asked_and_used():
     product.seller_notes = {"extra": {"Número de la colección": "9"}}
     assert not any(q.key == "Número de la colección" for q in build_questions(product, figure, None))
     assert with_declared(figure, product.seller_notes).series_number.value == "9"
+
+
+def test_unbranded_products_ask_for_the_model_with_a_generic_option():
+    from types import SimpleNamespace
+
+    from helpers import vision_result
+    from meli.orchestrator.questions import build_questions
+
+    result = vision_result().model_copy(update={"unbranded": True})
+    product = SimpleNamespace(seller_notes={"raw": "estado: usado\nmaterial: pino"}, condition="used")
+    ident = SimpleNamespace(missing_required=[{"id": "MODEL", "name": "Modelo"}], match_level="no_aplica", candidates=[])
+    model = next(q for q in build_questions(product, result, ident) if q.key == "Modelo")
+    assert model.options == ["Genérico"] and model.allow_other
+
+    branded = vision_result()  # con marca, el modelo sale de la web o del catálogo: no se pregunta
+    assert not any(q.key == "Modelo" for q in build_questions(product, branded, ident))

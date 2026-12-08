@@ -143,7 +143,15 @@ def build_questions(product: Product, result: VisionResult, ident: CatalogIdenti
         questions.append(Question("material", "Material", IMPROVES, help="Sirve para buscar artículos parecidos."))
 
     for attr in (ident.missing_required if ident else []):
-        if attr["id"] in _SKIP_ATTRIBUTES or normalize_key(attr["name"]) in done:
+        if normalize_key(attr["name"]) in done:
+            continue
+        if attr["id"] == "MODEL" and result.unbranded:
+            # Sin marca no hay modelo en la web ni en el catálogo: lo decide el vendedor
+            questions.append(Question(attr["name"], attr["name"], PUBLISH, "choice", ["Genérico"], allow_other=True,
+                                      help="Mercado Libre lo pide. Sin marca podés elegir Genérico o escribir uno "
+                                           "descriptivo (ej. Escandinava, Línea Oslo)."))
+            continue
+        if attr["id"] in _SKIP_ATTRIBUTES:
             continue
         is_dimension = any(h in attr["id"] for h in _DIMENSION_HINTS)
         # Sin marca, el precio sale de artículos parecidos: sin medidas la búsqueda no sirve y se pagaría en vano

@@ -281,3 +281,41 @@ def test_local_prices_still_win_over_the_brand_store():
     result = calculate(PricingInput(condition="new", cosmetic_grade=None, defect_severities=[],
                                     observations=obs, usd_rate=rate, import_margin=0.30))
     assert result.reference_new == 30000.0 and not obs[0].used
+
+
+def test_foreign_used_prices_do_not_pull_down_a_product_with_argentine_prices():
+    rate = ExchangeRate("USD", 1500.0, "MEP", "2026-12-08")
+    obs = [Observation(source="Vader", url="https://v.com.ar/x", price=60000.0, currency="ARS", condition="new",
+                       exact_match=True, local=True),
+           Observation(source="Zona", url="https://z.com.ar/x", price=50000.0, currency="ARS", condition="new",
+                       exact_match=True, local=True),
+           Observation(source="eBay", url="https://ebay.com/u", price=6.0, currency="USD", condition="used",
+                       exact_match=True, local=False)]
+    result = calculate(PricingInput(condition="used", cosmetic_grade="muy_bueno", defect_severities=[],
+                                    observations=obs, usd_rate=rate, import_margin=0.30))
+    assert result.base_price == 55000.0 * 0.65  # solo la valuación con los precios argentinos
+    assert "no incluyen la importación" in obs[2].discard_reason
+
+
+def test_all_foreign_prices_get_dollar_and_margin():
+    rate = ExchangeRate("USD", 1000.0, "MEP", "2026-12-08")
+    obs = [Observation(source="eBay", url="https://ebay.com/n", price=10.0, currency="USD", condition="new",
+                       exact_match=True, local=False),
+           Observation(source="eBay", url="https://ebay.com/u", price=6.0, currency="USD", condition="used",
+                       exact_match=True, local=False)]
+    result = calculate(PricingInput(condition="used", cosmetic_grade="bueno", defect_severities=[],
+                                    observations=obs, usd_rate=rate, import_margin=0.30))
+    assert result.reference_new == 13000.0
+    assert result.base_price == 13000.0 * 0.55 * 0.7 + 6000.0 * 1.3 * 0.3
+
+
+def test_reused_research_is_detected_with_the_declared_brand(sessions, root):  # noqa: F811
+    """La marca declarada en info.txt entra en la identidad: después de investigar, no pide pagar de nuevo."""
+    from helpers import detected
+
+    result = vision_result(brand=detected(None, 0.0, "no se ve"))
+    pid = analyzed_product(sessions, root, result, notes="estado: usado\nmarca: Eaglemoss")
+    identifier(sessions, CatalogWithBuyBox(by_text=[])).identify(pid)
+    p = pricer(sessions)
+    p.price(pid)
+    assert p.needs_research(pid) is False

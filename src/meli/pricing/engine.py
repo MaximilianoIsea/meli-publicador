@@ -226,6 +226,10 @@ def calculate(data: PricingInput) -> PricingResult:
         if data.import_factor != 1.0:
             reference_new *= data.import_factor
             steps.append(f"Ajuste por importación (PRICING_IMPORT_FACTOR): × {data.import_factor} = {ars(reference_new)}.")
+        if data.import_margin:
+            reference_new *= 1 + data.import_margin
+            steps.append(f"Ganancia recomendada de un importado (PRICING_IMPORT_MARGIN_PCT): + {data.import_margin * 100:g} % "
+                         f"= {ars(reference_new)}.")
         reasons.append("No hay precios de nuevo en Argentina: la referencia sale de precios internacionales "
                        "convertidos, que no incluyen impuestos de importación. Revisá el precio.")
 
@@ -237,8 +241,10 @@ def calculate(data: PricingInput) -> PricingResult:
     if data.condition != "new":
         comparable = take(pool(True, (data.condition,)))
         comparable_local = bool(comparable)
-        if not comparable and not brand_new:  # con el precio oficial, los usados del exterior no suman
-            comparable = take(pool(False, (data.condition,)))
+        # Los usados del exterior no incluyen la importación: solo cuentan si no hay ninguna referencia
+        # argentina ni de la tienda oficial, y con el mismo ajuste que la referencia de nuevo
+        if not comparable and not new_local and not brand_new:
+            comparable = [v * data.import_factor * (1 + data.import_margin) for v in take(pool(False, (data.condition,)))]
 
     # 5. valuación por estado, combinada con los comparables
     base = None
@@ -252,7 +258,7 @@ def calculate(data: PricingInput) -> PricingResult:
             evidence = statistics.median(comparable)
             weight = 0.5 if len(comparable) >= 2 else 0.3
             base = valuation * (1 - weight) + evidence * weight
-            origin = "en Argentina" if comparable_local else "internacionales"
+            origin = "en Argentina" if comparable_local else "internacionales (con dólar e importación)"
             steps.append(
                 f"Artículos en estado {label} comparables {origin}: mediana de {len(comparable)} = {ars(evidence)}. "
                 f"Combinado {round((1 - weight) * 100)} % valuación + {round(weight * 100)} % comparables = {ars(base)}."
@@ -281,6 +287,9 @@ def calculate(data: PricingInput) -> PricingResult:
         elif not o.is_local and brand_new and o.condition in ("new", data.condition):
             o.discard_reason = ("Hay precio de la tienda oficial de la marca: se usa ese, con el dólar del día y la "
                                 "ganancia de importar (este precio del exterior no incluye la importación).")
+        elif not o.is_local and new_local and o.condition == data.condition:
+            o.discard_reason = ("Hay precios de nuevo en Argentina: los usados del exterior no incluyen la importación "
+                                "y bajarían el precio.")
         else:
             o.discard_reason = f"No es comparable con un artículo {label}."
 

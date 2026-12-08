@@ -268,7 +268,9 @@ class ProductPricer:
             ident = _current(session, CatalogIdentification, product)
             if analysis is None or ident is None or product.condition is None:
                 return False
-            result = load_vision_result(analysis.result)
+            # Igual que price(): con lo declarado (marca, número de colección), o la identidad no coincide
+            # y se pediría pagar una investigación que ya está hecha
+            result = with_declared(load_vision_result(analysis.result), product.seller_notes or {}, local_barcode(product))
             facts = {f: getattr(result, f).value for f in
                      ("brand", "license", "model", "series_number", "variant", "version", "color", "capacity", "size")}
             facts["unbranded"] = result.unbranded
