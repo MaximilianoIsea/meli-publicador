@@ -12,6 +12,8 @@ from meli.db.models import Job, JobStatus, Listing, ListingStatus, PriceRecommen
 from meli.ingest.images import ISSUE_LABELS
 from meli.orchestrator.jobs import KIND_LABELS
 from meli.orchestrator.listing import LISTING_TYPES
+from meli.catalog.matcher import MATCH_LABELS
+from meli.monitor.rules import translate_alert
 from meli.orchestrator.questions import BLOCKS, ProductQuestions
 from meli.orchestrator.workflow import CONDITION_WORDS
 from meli.pricing.engine import ars
@@ -79,8 +81,32 @@ td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;verti
 .steps{counter-reset:s;list-style:none;padding:0}.steps li{counter-increment:s;margin:.6em 0;padding-left:2.4em;position:relative}
 .steps li::before{content:counter(s);position:absolute;left:0;width:1.7em;height:1.7em;border-radius:50%;background:var(--blue-soft);
 color:var(--blue-ink);font-weight:600;text-align:center;font-size:13px;line-height:1.7em}
-.q{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.q{display:grid;gap:8px;padding:20px 0;border-top:1px solid var(--line)}.q:first-of-type{border-top:0;padding-top:8px}
+.q>label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0}.q>label .chip{margin:0}
+.q .hint{margin:-2px 0 2px;font-size:13px;color:var(--muted)}
+form .row{align-items:flex-end}.card form>p:last-child{margin-bottom:0}
 .notice{background:var(--orange-bg);border-color:var(--orange-line);color:var(--orange);font-weight:500}
+/* Cuadrícula de formularios: título, ayuda y campo con el mismo ritmo en todas las páginas */
+.form{display:grid;gap:20px}.form+.form{margin-top:20px}
+.field{display:grid;gap:8px;min-width:0}.field>label{margin:0;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.field .hint{margin:-2px 0 0;font-size:13px;color:var(--muted)}
+.cols{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end}
+.stats.duo{grid-template-columns:repeat(2,minmax(0,1fr))}
+.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.actions form{margin:0}
+.stack{display:grid;gap:12px}.stack .btn,.stack button{width:100%}
+.section{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}.section>h3{font-size:14px;font-weight:600;margin:0 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips .chip{margin:0}
+.stats{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));margin:14px 0}
+.stat{display:grid;gap:2px}.stat .k{font-size:12px;color:var(--muted)}.stat .v{font-weight:600;font-variant-numeric:tabular-nums}
+details>summary{cursor:pointer;font-weight:500;padding:6px 0;list-style-position:inside}details[open]>summary{margin-bottom:12px}
+.nowrap{white-space:nowrap}.meta{color:var(--muted);font-size:13px;margin:4px 0 0}
+.pgrid>*,.grid>*{min-width:0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
+fieldset.options{margin-top:4px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.file{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.file .btn{cursor:pointer}
+.file input:focus-visible+.btn{box-shadow:0 0 0 3px var(--ring)}
 .viz,.viz-tip{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a;--grid:#e1e0d9;--axis:#c3c2b7;--ink-2:#52514e;--ink-3:#898781;
 --deemph:#b4b2ab;--surface:var(--card);margin:0 0 14px}
 @media (prefers-color-scheme:dark){.viz,.viz-tip{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--grid:#2c2c2a;--axis:#383835;
@@ -166,7 +192,7 @@ def layout(title: str, body: str, flash: str = "", nav: bool = True, scripts: tu
              '<a href="/publicadas">Publicadas</a><a href="/monitoreo">Monitoreo</a><a href="/tareas">Tareas</a><a href="/costos">Costos</a>') if nav else ""
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · Publicador</title>
-<style>{CSS}</style><script src="/static/htmx.min.js" defer></script>{"".join(f'<script src="{e(src)}" defer></script>' for src in scripts)}</head><body>
+<style>{CSS}</style><script src="/static/htmx.min.js" defer></script><script src="/static/forms.js" defer></script>{"".join(f'<script src="{e(src)}" defer></script>' for src in scripts)}</head><body>
 <header><nav><a class="brand" href="/">Publicador</a>{links}</nav></header><main>{message}{body}</main></body></html>"""
 
 
@@ -268,20 +294,34 @@ def home(cards: list[dict], csrf: str, drive_ready: bool, spend_line: str, notic
     return f'<h1>Productos</h1>{actions}<div class="grid cards">{"".join(items)}</div>'
 
 
+def cap(text) -> str:
+    """Mayúscula inicial para lo que se muestra (las opciones guardan su valor original)."""
+    text = "" if text is None else str(text)
+    return text[:1].upper() + text[1:]
+
+
+LEVEL_CHIPS = {"BLOQUEA": ("Bloquea", "bad"), "MEJORA": ("Mejora", "warn"), "PUBLICAR": ("Para publicar", ""),
+               "OPCIONAL": ("Opcional", "")}
+
+
 def question_field(q, index: int) -> str:
     name = f"q:{q.key}"
-    hint = f'<div class="muted">{e(q.help)}</div>' if q.help else ""
-    level = {"BLOQUEA": "bad", "MEJORA": "warn", "PUBLICAR": "", "OPCIONAL": ""}[q.level]
-    head = f'<label>{e(q.label)} {chip(q.level.lower(), level)}</label>'
+    fid = f"q{index}"
+    hint = f'<p class="hint" id="{fid}-h">{e(q.help)}</p>' if q.help else ""
+    described = f' aria-describedby="{fid}-h"' if q.help else ""
+    text, level = LEVEL_CHIPS.get(q.level, (cap(q.level.lower()), ""))
+    head = f'<label for="{fid}">{e(cap(q.label))} {chip(text, level)}</label>'
     if q.kind == "photo":
-        return (f'<div class="q">{head}{hint}<input name="q:código de barras" inputmode="numeric" '
-                'placeholder="o escribí los números del código (sin volver a analizar las fotos)"></div>')
+        return (f'<div class="q">{head}{hint}<input id="{fid}" name="q:código de barras" inputmode="numeric"{described} '
+                'placeholder="O escribí los números del código (sin volver a analizar las fotos)"></div>')
     if q.options:
-        opts = "".join(f'<option value="{e(o)}" {"selected" if o == q.suggestion else ""}>{e(o)}</option>' for o in q.options)
-        other = f'<input name="o:{e(q.key)}" placeholder="u otro valor" style="margin-top:6px">' if q.allow_other else ""
-        return f'<div class="q">{head}{hint}<select name="{e(name)}"><option value="">— elegí —</option>{opts}</select>{other}</div>'
+        opts = "".join(f'<option value="{e(o)}" {"selected" if o == q.suggestion else ""}>{e(cap(o))}</option>' for o in q.options)
+        other = (f'<input name="o:{e(q.key)}" placeholder="U otro valor (escribilo acá)" aria-label="{e(cap(q.label))}: otro valor">'
+                 if q.allow_other else "")
+        return (f'<div class="q">{head}{hint}<select id="{fid}" name="{e(name)}"{described}>'
+                f'<option value="">Elegí una opción</option>{opts}</select>{other}</div>')
     kind = 'inputmode="decimal"' if q.kind in ("amount",) else ""
-    return f'<div class="q">{head}{hint}<input name="{e(name)}" {kind} value="{e(q.suggestion or "")}"></div>'
+    return f'<div class="q">{head}{hint}<input id="{fid}" name="{e(name)}" {kind}{described} value="{e(q.suggestion or "")}"></div>'
 
 
 def product_page(product: Product, ident, rec: PriceRecommendation | None, listing: Listing | None,
@@ -290,34 +330,38 @@ def product_page(product: Product, ident, rec: PriceRecommendation | None, listi
     photos = "".join(f'<img src="/foto/{product.id}/{e(i.filename)}" alt="{e(i.filename)}" loading="lazy">'
                      for i in product.images if i.usable)
     photos = photos or '<p class="muted">Sin fotos válidas.</p>'
-    issues = "".join(f"<li>{e(i.filename[:24])}: {e(', '.join(ISSUE_LABELS.get(x, x) for x in i.issues))}</li>"
-                     for i in product.images if i.issues)
+    issues = "".join(f"<li>Foto {n}: {e(', '.join(ISSUE_LABELS.get(x, x) for x in i.issues))}</li>"
+                     for n, i in enumerate(product.images, 1) if i.issues)
     data = "".join(f"<tr><td>{e(k)}</td><td class=\"wrap\">{e(v)}</td></tr>" for k, v in (
         ("Producto", product.detected_product), ("Marca", product.brand), ("Modelo", product.model),
-        ("Estado", product.condition and CONDITION_WORDS.get(product.condition, product.condition)),
+        ("Estado", product.condition and cap(CONDITION_WORDS.get(product.condition, product.condition))),
         ("Categoría", ident and " > ".join(ident.category_path or [])),
-        ("Catálogo", ident and (ident.catalog_product_name if ident.catalog_product_id else ident.match_level)),
+        ("Catálogo", ident and (ident.catalog_product_name if ident.catalog_product_id
+                                else MATCH_LABELS.get(ident.match_level, cap(ident.match_level)))),
     ) if v)
     reasons = "".join(f'<li class="warn">{e(r)}</li>' for r in product.review_reasons or [])
     form = ""
     if questions and questions.questions:
         blocking = any(q.level == BLOCKS for q in questions.questions)
         fields = "".join(question_field(q, i) for i, q in enumerate(questions.questions))
-        form = f"""<div class="card"><h2>Lo que falta {chip("bloquea el precio", "bad") if blocking else ""}</h2>
+        form = f"""<div class="card"><h2>Lo que falta {chip("Bloquea el precio", "bad") if blocking else ""}</h2>
 <form method="post" action="/producto/{product.id}/respuestas">{hidden(csrf)}{fields}
-<p><button>Guardar respuestas</button></p><p class="muted">Se guarda en info.txt y se recalcula sin IA.</p></form></div>"""
+<div class="actions" style="margin-top:8px"><button>Guardar respuestas</button>
+<span class="meta" style="margin:0">Se guarda en info.txt y se recalcula sin IA.</span></div></form></div>"""
     price = ""
     if rec and rec.recommended_price:
         conf = {"alta": "ok", "media": "warn", "baja": "bad"}.get(rec.confidence or "", "")
-        price = (f'<div class="price">{e(ars(rec.recommended_price))} <small>recomendado</small></div>'
-                 + (f'<p>{chip("precisión " + rec.confidence, conf)}</p>' if rec.confidence else "")
-                 + "".join(f'<div class="muted">{e(s["label"])}: {e(ars(s["price"]))}</div>' for s in (rec.strategies or {}).values()))
+        price = (f'<div class="price nowrap">{e(ars(rec.recommended_price))}</div><p class="meta">Precio recomendado</p>'
+                 + (f'<div class="chips" style="margin:10px 0">{chip("Precisión " + rec.confidence, conf)}</div>' if rec.confidence else "")
+                 + '<div class="stats" style="margin:12px 0 0">' + "".join(
+                     _stat(s["label"], ars(s["price"])) for s in (rec.strategies or {}).values()) + "</div>")
     buttons = "".join(
-        (f'<p><a class="btn {"" if primary else "secondary"}" href="{e(target)}">{e(text)}</a></p>' if target.startswith("/")
+        (f'<a class="btn {"" if primary else "secondary"}" href="{e(target)}">{e(text)}</a>' if target.startswith("/")
          else f'<form method="post" action="/producto/{product.id}/tarea">{hidden(csrf, kind=target)}'
-              f'<p><button class="{"" if primary else "secondary"}">{e(text)}</button></p></form>')
+              f'<button class="{"" if primary else "secondary"}">{e(text)}</button></form>')
         for text, target, primary in actions)
-    listing_box = (f'<p><a href="/publicacion/{listing.id}">Ver la publicación ({e(STATUS_TEXT.get(listing.status, (listing.status,))[0])}) →</a></p>'
+    buttons = f'<div class="stack" style="margin-top:16px">{buttons}</div>' if buttons else ""
+    listing_box = (f'<p style="margin:16px 0 0"><a href="/publicacion/{listing.id}">Ver la publicación ({e(STATUS_TEXT.get(listing.status, (listing.status,))[0])}) →</a></p>'
                    if listing else "")
     error = f'<div class="card bad">{e(product.last_error)}</div>' if product.last_error else ""
     how = ""
@@ -326,7 +370,7 @@ def product_page(product: Product, ident, rec: PriceRecommendation | None, listi
         sources = "".join(
             f'<tr><td class="{"ok" if src.used else "muted"}">{"✓" if src.used else "✗"}</td><td class="wrap">'
             + (f'<a href="{e(src.url)}" target="_blank" rel="noreferrer noopener">{e(src.source)}</a>' if src.url else e(src.source))
-            + (" " + chip("tienda oficial de la marca", "ok") if src.brand_store else "")
+            + (" " + chip("Tienda oficial de la marca", "ok") if src.brand_store else "")
             + f'<div class="muted">{e(src.product_title or "")}</div>'
             + (f'<div class="muted">Descartado: {e(src.discard_reason)}</div>' if src.discard_reason else "")
             + f'</td><td>{e(src.condition)}</td><td style="font-variant-numeric:tabular-nums">{e(src.currency)} {e(f"{src.original_price:,.0f}".replace(",", "."))}'
@@ -401,16 +445,18 @@ precios {total.research:.2f} ({total.searches} búsquedas) · textos {total.list
 
 def add_product(csrf: str, error: str = "") -> str:
     warn = f'<p class="bad">{e(error)}</p>' if error else ""
+    states = "".join(f'<option value="{e(w)}">{e(cap(w))}</option>' for w in CONDITION_WORDS.values())
     return f"""<h1>Agregar producto</h1><div class="card" style="max-width:640px">{warn}
-<form method="post" action="/agregar" enctype="multipart/form-data">{hidden(csrf)}
-<label>Nombre corto (opcional)</label><input name="nombre" placeholder="ej. funko flash 213" maxlength="60">
-<label>Fotos (hasta 12, de 10 MB como máximo cada una)</label>
-<input type="file" name="fotos" accept="image/*" capture="environment" multiple required>
-<p class="muted"><strong>Incluí una foto del código de barras</strong> desde el principio: con él el producto se identifica exacto y el
-precio sale gratis del catálogo. Sumar fotos después obliga a volver a analizarlas.</p>
-<label>Estado</label><select name="estado"><option value="">— que lo evalúe la IA —</option>
-{"".join(f'<option value="{e(w)}">{e(w)}</option>' for w in CONDITION_WORDS.values())}</select>
-<p><button>Subir fotos</button></p></form></div>"""
+<form method="post" action="/agregar" enctype="multipart/form-data" class="form">{hidden(csrf)}
+<div class="field"><label for="nombre">Nombre corto <span class="muted">(opcional)</span></label>
+<input id="nombre" name="nombre" placeholder="Ej. Funko Flash 213" maxlength="60"></div>
+<div class="field"><span id="fotos-l" style="font-weight:500">Fotos</span>
+<p class="hint">Hasta 12, de 10 MB como máximo cada una. <strong>Incluí una foto del código de barras</strong> desde el principio:
+con él el producto se identifica exacto y el precio sale gratis del catálogo. Sumar fotos después obliga a volver a analizarlas.</p>
+<div class="file"><input id="fotos" type="file" name="fotos" accept="image/*" capture="environment" multiple required aria-labelledby="fotos-l">
+<label for="fotos" class="btn secondary" style="margin:0">Elegir fotos</label><span id="fotos-n" class="muted" aria-live="polite">Ninguna foto elegida</span></div></div>
+<div class="field"><label for="estado">Estado</label><select id="estado" name="estado"><option value="">Que lo evalúe la IA</option>{states}</select></div>
+<div class="actions"><button>Subir fotos</button></div></form></div>"""
 
 
 # --- publicaciones (vista previa, borradores, catálogo) ----------------------
@@ -431,16 +477,26 @@ def drafts(listings: list[tuple[Listing, Product]], csrf: str) -> str:
         cards.append(f"""<div class="card row">{box}{img}<div class="grow"><a href="/publicacion/{listing.id}" class="wrap">
 {e(listing.name)}</a><div class="price" style="font-size:22px">{e(ars(listing.price) if listing.price else "sin precio")}</div>
 <div>#{product.id} · {state} {quality}</div></div></div>""")
-    batch = (f"""<div class="card"><label>Publicar las marcadas: escribí <code>publicar</code> para confirmar</label>
-<div class="row"><input name="confirm" autocomplete="off" class="grow"><button>Publicar</button></div>
-<p class="muted">Solo se pueden marcar las que no tienen pendientes ni avisos.</p></div>""" if clean else "")
+    batch = (f"""<div class="card"><div class="search"><div class="field">
+<label for="batch-ok">Publicar las marcadas: escribí <code>publicar</code> para confirmar</label>
+<input id="batch-ok" name="confirm" autocomplete="off"></div><button>Publicar</button></div>
+<p class="meta" style="margin-top:12px">Solo se pueden marcar las que no tienen pendientes ni avisos.</p></div>""" if clean else "")
     return f"""<h1>Borradores</h1><form method="post" action="/borradores/aprobar">{hidden(csrf)}
 {''.join(cards)}{batch}</form>"""
 
 
+def _cause(message: str, names: dict[str, str]) -> str:
+    """Avisos de Mercado Libre guardados antes de traducirlos: se muestran en castellano."""
+    from meli.listing.causes import explain_cause
+
+    prefix = "Mercado Libre: "
+    return explain_cause(message[len(prefix):], names) if message.startswith(prefix) else message
+
+
 def fee_rows(rows: list[dict]) -> str:
     return "<tr><th>Tipo</th><th>Comisión</th><th>Recibís</th></tr>" + "".join(
-        f'<tr><td>{e(r["label"])}</td><td>{e(r["fee"])}</td><td><strong>{e(r["net"])}</strong></td></tr>' for r in rows)
+        f'<tr><td>{e(r["label"])}</td><td class="nowrap">{e(r["fee"])}</td><td class="nowrap"><strong>{e(r["net"])}</strong></td></tr>'
+        for r in rows)
 
 
 ATTRIBUTE_NAMES = {"SELLER_SKU": "SKU", "GTIN": "Código de barras", "EMPTY_GTIN_REASON": "Motivo sin código de barras",
@@ -459,25 +515,28 @@ def preview(listing: Listing, product: Product, rec: PriceRecommendation | None,
         return f'<form method="post" action="/publicacion/{listing.id}/{action}">{hidden(csrf)}{inner}</form>'
 
     options = "".join(
-        f'<label style="font-weight:400"><input type="radio" name="name" value="{e(n)}" style="width:auto" '
-        f'{"checked" if n == listing.name else ""}> {e(n)} <span class="muted">({len(n)})</span></label>'
+        f'<label class="option"><input type="radio" name="name" value="{e(n)}" '
+        f'{"checked" if n == listing.name else ""}><span>{e(n)} <span class="muted nowrap">({len(n)} caracteres)</span></span></label>'
         for n in dict.fromkeys([listing.name, *listing.name_options])
     )
-    name_box = form("editar", f"""{options}<label>U otro nombre</label><input name="name_custom" maxlength="120">
-<p><button class="secondary">Usar este nombre</button></p>""") if editable else f"<p>{e(listing.name)}</p>"
+    name_box = form("editar", f"""<div class="form"><fieldset class="options"><legend class="sr-only">Nombre</legend>{options}</fieldset>
+<div class="field"><label for="name-custom">U otro nombre</label><input id="name-custom" name="name_custom" maxlength="120"></div>
+<div class="actions"><button class="secondary">Usar este nombre</button></div></div>""") if editable else f"<p>{e(listing.name)}</p>"
 
-    strategies = " · ".join(f"{e(s['label'])} {e(ars(s['price']))}" for s in (rec.strategies or {}).values()) if rec else ""
+    rec_stats = ('<p class="meta" style="margin-top:12px">Precios recomendados</p><div class="stats" style="margin:6px 0 12px">'
+                 + "".join(_stat(s["label"], ars(s["price"])) for s in (rec.strategies or {}).values()) + "</div>") if rec else ""
     conf_cls = {"alta": "ok", "media": "warn", "baja": "bad"}.get(rec.confidence if rec else "", "")
-    confidence = f'<p>{chip("precisión " + rec.confidence, conf_cls)}</p>' if rec and rec.confidence else ""
+    confidence = f'<p>{chip("Precisión " + rec.confidence, conf_cls)}</p>' if rec and rec.confidence else ""
     types = "".join(f'<option value="{k}" {"selected" if k == listing.listing_type_id else ""}>{v}</option>' for k, v in LISTING_TYPES.items())
     fees = fee_rows([{"label": LISTING_TYPES[t] + (" (cuotas sin interés)" if t == "gold_pro" else ""),
                       "fee": ars(f["fee"]) + ("" if f["exact"] else " aprox."), "net": ars(f["net"])}
                      for t, f in (listing.fees or {}).items()])
-    price_box = (form("editar", f"""<label>Precio (pesos)</label><input name="price" inputmode="numeric" value="{round(listing.price or 0)}"
-hx-get="/parcial/comisiones/{listing.id}" hx-trigger="input changed delay:400ms" hx-target="#fees" hx-include="this">
-<label>Cantidad</label><input name="quantity" inputmode="numeric" value="{listing.quantity}">
-<label>Tipo de publicación</label><select name="listing_type_id">{types}</select>
-<p><button class="secondary">Guardar y recalcular</button></p>""") if editable else "")
+    price_box = (form("editar", f"""<div class="form"><div class="cols">
+<div class="field"><label for="price">Precio (pesos)</label><input id="price" name="price" inputmode="numeric" value="{round(listing.price or 0)}"
+hx-get="/parcial/comisiones/{listing.id}" hx-trigger="input changed delay:400ms" hx-target="#fees" hx-include="this"></div>
+<div class="field"><label for="quantity">Cantidad</label><input id="quantity" name="quantity" inputmode="numeric" value="{listing.quantity}"></div></div>
+<div class="field"><label for="ltype">Tipo de publicación</label><select id="ltype" name="listing_type_id">{types}</select></div>
+<div class="actions"><button class="secondary">Guardar y recalcular</button></div></div>""") if editable else "")
 
     origin = {a_id: a for a_id, a in (ident.attributes if ident else {}).items()}
     attrs = "".join(
@@ -487,23 +546,24 @@ hx-get="/parcial/comisiones/{listing.id}" hx-trigger="input changed delay:400ms"
         + (f' · <a href="{e(origin[a["id"]]["url"])}" rel="noreferrer noopener" target="_blank">fuente</a>' if origin.get(a["id"], {}).get("url") else "")
         + "</td></tr>" for a in listing.payload.get("attributes", [])
     )
-    description = (form("editar", f'<textarea name="description">{e(listing.description)}</textarea>'
-                        '<p><button class="secondary">Guardar descripción</button></p>')
+    description = (form("editar", f'<div class="form"><textarea name="description" aria-label="Descripción">{e(listing.description)}</textarea>'
+                        '<div class="actions"><button class="secondary">Guardar descripción</button></div></div>')
                    if editable else f"<pre>{e(listing.description)}</pre>")
 
     fixes = []
     if editable and any("no admite el estado" in b or "Falta el estado" in b for b in listing.blocking):
-        buttons = "".join(f'<button name="condition" value="{c}" class="secondary">Publicar como {e(CONDITION_WORDS[c])}</button> '
+        buttons = "".join(f'<button name="condition" value="{c}" class="secondary">Publicar como {e(CONDITION_WORDS[c])}</button>'
                           for c in allowed_conditions)
-        fixes.append(f'<form method="post" action="/producto/{product.id}/estado">{hidden(csrf)}{buttons}</form>')
+        fixes.append(f'<form method="post" action="/producto/{product.id}/estado" class="actions section">{hidden(csrf)}{buttons}</form>')
     if editable and any("código de barras" in b for b in listing.blocking):
-        fixes.append(f"""<form method="post" action="/producto/{product.id}/codigo">{hidden(csrf)}
-<label>Código de barras (o el motivo si es usado y no tiene)</label><div class="row"><input name="code" class="grow" inputmode="numeric">
-<button class="secondary">Guardar</button></div></form>""")
+        fixes.append(f"""<form method="post" action="/producto/{product.id}/codigo" class="form section">{hidden(csrf)}
+<div class="field"><label for="code">Código de barras (o el motivo si es usado y no tiene)</label><input id="code" name="code" inputmode="numeric"></div>
+<div class="actions"><button class="secondary">Guardar</button></div></form>""")
     if catalog_link:
         fixes.append(f'<p><a href="/producto/{product.id}/catalogo">Elegir el producto del catálogo, viendo las fotos →</a></p>')
-    controls = "".join(f'<li class="bad">✗ {e(b)}</li>' for b in listing.blocking) + "".join(
-        f'<li class="warn">! {e(w)}</li>' for w in listing.warnings)
+    names = {a_id: a.get("name", a_id) for a_id, a in origin.items()}
+    controls = "".join(f'<li class="bad">✗ {e(_cause(b, names))}</li>' for b in listing.blocking) + "".join(
+        f'<li class="warn">! {e(_cause(w, names))}</li>' for w in listing.warnings)
     if not listing.blocking:
         controls += '<li class="ok">✓ Mercado Libre validó la publicación (las fotos se validan al subirlas).</li>'
     quality = ""
@@ -513,10 +573,11 @@ hx-get="/parcial/comisiones/{listing.id}" hx-trigger="input changed delay:400ms"
 
     actions = ""
     if editable:
-        actions = f"""{form("aprobar", f'''<label>Para publicar escribí <code>publicar</code></label>
-<input name="confirm" autocomplete="off"><p><button style="width:100%" {"disabled" if listing.blocking else ""}>Aprobar y publicar</button></p>
-{'<p class="warn">Hay avisos: revisalos antes de aprobar.</p>' if listing.warnings else ""}''')}
-{form("rechazar", '<p><button class="secondary" style="width:100%">Rechazar</button></p>')}"""
+        actions = f"""<div class="section">{form("aprobar", f'''<div class="form"><div class="field"><label for="confirm">Para publicar escribí <code>publicar</code></label>
+<input id="confirm" name="confirm" autocomplete="off"></div>
+{'<p class="warn" style="margin:0">Hay avisos: revisalos antes de aprobar.</p>' if listing.warnings else ""}
+<div class="stack"><button {"disabled" if listing.blocking else ""}>Aprobar y publicar</button></div></div>''')}
+{form("rechazar", '<div class="stack" style="margin-top:12px"><button class="danger">Rechazar</button></div>')}</div>"""
     published = (f'<div class="card"><strong class="ok">Publicada</strong> {e(listing.item_id)} '
                  f'<a href="{e(listing.permalink)}" target="_blank" rel="noreferrer noopener">ver en Mercado Libre</a></div>'
                  if listing.item_id else "")
@@ -537,7 +598,7 @@ hx-get="/parcial/comisiones/{listing.id}" hx-trigger="input changed delay:400ms"
 <div class="card"><h2>Atributos y de dónde salió cada dato</h2><table>{attrs}</table></div>
 </div><div>
 <div class="card"><h1 class="wrap" style="font-size:20px">{e(listing.name)}</h1>{big_price}
-<p class="muted">Recomendados: {strategies}</p>{confidence}<table id="fees">{fees}</table>{actions}</div>
+{rec_stats}{confidence}<table id="fees">{fees}</table>{actions}</div>
 <div class="card"><h2>Controles</h2><ul>{controls}</ul>{''.join(fixes)}</div>
 <div class="card"><h2>Nombre</h2>{name_box}</div>
 <div class="card"><h2>Precio y tipo</h2>{price_box}</div>
@@ -576,33 +637,48 @@ def reflow_result(steps: list[str], product_id: int, listing_id: int | None, csr
 SEVERITY_CLASS = {"urgente": "bad", "aviso": "warn", "info": ""}
 
 
+def _item_state(snap) -> str:
+    """Estado de la publicación en castellano: "Pausada · sin stock"."""
+    from meli.monitor.rules import SUB_STATUS_TEXT
+
+    text = cap(STATUS_ITEM.get(snap.status, snap.status))
+    reasons = [SUB_STATUS_TEXT.get(s, s) for s in snap.sub_status or []]
+    return text + (" · " + ", ".join(reasons) if reasons else "")
+
+
+def _stat(label: str, value) -> str:
+    return f'<div class="stat"><span class="k">{e(label)}</span><span class="v">{e(value)}</span></div>'
+
+
 def monitor_page(rows: list[dict], alerts: list[tuple], proposals: list[tuple], csrf: str, auto: bool) -> str:
     """rows: {item, snap}; alerts: (alert, title); proposals: (proposal, item)."""
-    head = f"""<h1>Monitoreo</h1><div class="card row">
+    head = f"""<h1>Monitoreo</h1><div class="card"><div class="actions">
 <form method="post" action="/monitoreo/revisar">{hidden(csrf)}<button>Revisar ahora</button></form>
 <form method="post" action="/monitoreo/revisar">{hidden(csrf, adoptar="1")}<button class="secondary">Sumar mis otras publicaciones</button></form></div>
-<p class="muted">Revisión gratis (solo lectura), también automática mientras corre <code>meli serve</code>. Ajuste automático de precios:
-{"activado, solo dentro de tus límites" if auto else "desactivado: todo cambio de precio espera tu aprobación"}.</p>"""
+<p class="meta" style="margin-top:12px">Revisión gratis (solo lectura), también automática mientras corre <code>meli serve</code>. Ajuste automático de precios:
+{"activado, solo dentro de tus límites" if auto else "desactivado: todo cambio de precio espera tu aprobación"}.</p></div>"""
     props = ""
     if proposals:
         items = []
         for p, item in proposals:
-            outside = "" if p.within_limits else f'<p class="warn">Queda fuera de tus límites: para aplicarla escribí <code>aplicar</code>.</p>'
-            confirm = ('<input name="confirm" autocomplete="off" placeholder="aplicar" style="max-width:160px">'
+            outside = "" if p.within_limits else '<p class="warn">Queda fuera de tus límites: para aplicarla escribí <code>aplicar</code>.</p>'
+            confirm = (f'<div class="field" style="max-width:220px"><label for="ap{p.id}">Escribí aplicar para confirmar</label>'
+                       f'<input id="ap{p.id}" name="confirm" autocomplete="off"></div>'
                        if not p.within_limits else '<input type="hidden" name="confirm" value="aplicar">')
             items.append(f"""<div class="card"><strong class="wrap">{e(item.title)}</strong>
-<div class="price" style="font-size:24px">{e(ars(p.current_price))} → {e(ars(p.proposed_price))}</div>
-<p class="muted">{e(p.reason)} · Límites: {e(ars(item.price_floor) if item.price_floor else "sin mínimo")} a
+<div class="price" style="font-size:24px;margin-top:6px">{e(ars(p.current_price))} → {e(ars(p.proposed_price))}</div>
+<p class="meta">{e(p.reason)} · Límites: {e(ars(item.price_floor) if item.price_floor else "sin mínimo")} a
 {e(ars(item.price_ceiling) if item.price_ceiling else "sin máximo")}</p>{outside}
-<div class="row"><form method="post" action="/monitoreo/propuesta/{p.id}/aplicar" class="row">{hidden(csrf)}{confirm}
+<div class="actions" style="margin-top:16px;align-items:flex-end">
+<form method="post" action="/monitoreo/propuesta/{p.id}/aplicar" class="actions" style="align-items:flex-end">{hidden(csrf)}{confirm}
 <button>Aplicar en Mercado Libre</button></form>
 <form method="post" action="/monitoreo/propuesta/{p.id}/rechazar">{hidden(csrf)}<button class="secondary">Rechazar</button></form></div></div>""")
         props = "<h2>Propuestas de precio</h2>" + "".join(items)
     alert_rows = "".join(
-        f'<li class="{SEVERITY_CLASS.get(a.severity, "")}"><strong>{e(title)}</strong>: {e(a.message)} '
-        f'<span class="muted">{e(a.created_at.strftime("%d/%m %H:%M"))}</span></li>' for a, title in alerts)
-    alert_box = (f"""<div class="card"><h2>Alertas nuevas</h2><ul>{alert_rows}</ul>
-<form method="post" action="/monitoreo/visto">{hidden(csrf)}<button class="secondary">Marcar como vistas</button></form></div>"""
+        f'<li class="{SEVERITY_CLASS.get(a.severity, "")}"><strong>{e(title)}</strong>: {e(translate_alert(a.message))} '
+        f'<span class="muted nowrap">{e(a.created_at.strftime("%d/%m %H:%M"))}</span></li>' for a, title in alerts)
+    alert_box = (f"""<div class="card"><h2>Alertas nuevas</h2><ul class="stack" style="padding-left:20px;gap:6px">{alert_rows}</ul>
+<form method="post" action="/monitoreo/visto" style="margin-top:16px">{hidden(csrf)}<button class="secondary">Marcar como vistas</button></form></div>"""
                  if alerts else "")
     cards = []
     for r in rows:
@@ -610,29 +686,38 @@ def monitor_page(rows: list[dict], alerts: list[tuple], proposals: list[tuple], 
         if snap is None:
             stats = '<p class="muted">Sin revisar todavía.</p>'
         else:
-            state = "" if snap.status == "active" else chip(snap.status, "bad")
-            ref = (f'<div class="muted">Referencia ML: {e(ars(snap.reference_price))}</div>' if snap.reference_price else "")
-            ptw = (f'<div class="muted">Precio para ganar: {e(ars(snap.price_to_win))}</div>' if snap.price_to_win else "")
-            promo = '<div class="warn">Con promoción activa</div>' if snap.regular_price else ""
-            auto_ml = '<div class="warn">Con automatización de precios de ML</div>' if snap.automation else ""
+            state = "" if snap.status == "active" and not snap.sub_status else (
+                f'<div class="chips" style="margin-top:8px">{chip(_item_state(snap), "bad" if snap.status != "active" else "warn")}</div>')
+            notes = "".join(f'<p class="meta">{x}</p>' for x in (
+                f"Referencia de Mercado Libre: {e(ars(snap.reference_price))}" if snap.reference_price else "",
+                f"Precio para ganar: {e(ars(snap.price_to_win))}" if snap.price_to_win else "",
+                '<span class="warn">Con promoción activa</span>' if snap.regular_price else "",
+                '<span class="warn">Con automatización de precios de Mercado Libre</span>' if snap.automation else "") if x)
             questions = (f'<p><a href="/monitoreo/{e(it.item_id)}/preguntas">{snap.unanswered_questions} pregunta(s) sin responder →</a></p>'
                          if snap.unanswered_questions else "")
-            stats = f"""<div class="price" style="font-size:26px">{e(ars(snap.price) if snap.price else "-")}</div>{state}{ref}{ptw}{promo}{auto_ml}
-<div>{chip(f"stock {snap.available_quantity or 0}")}{chip(f"vendidos {snap.sold_quantity or 0}")}
-{chip(f"visitas 30 días {snap.visits_30d if snap.visits_30d is not None else '-'}")}
-{chip(f"calidad {snap.quality_score} {snap.quality_level or ''}" if snap.quality_score is not None else "calidad -")}</div>{questions}"""
-        link = f'<a href="{e(it.permalink)}" target="_blank" rel="noreferrer noopener">ver en Mercado Libre</a>' if it.permalink else ""
-        origin = "publicada por el sistema" if it.listing_id else "creada a mano (adoptada)"
+            quality = (f"{snap.quality_score} ({snap.quality_level})" if snap.quality_score is not None and snap.quality_level
+                       else (snap.quality_score if snap.quality_score is not None else "Sin dato"))
+            stats = f"""<div class="price" style="font-size:26px;margin-top:10px">{e(ars(snap.price) if snap.price else "-")}</div>{state}{notes}
+<div class="stats duo">{_stat("Stock", snap.available_quantity or 0)}{_stat("Vendidos", snap.sold_quantity or 0)}
+{_stat("Visitas 30 días", snap.visits_30d if snap.visits_30d is not None else "-")}{_stat("Calidad", quality)}</div>{questions}"""
+        link = f'<a href="{e(it.permalink)}" target="_blank" rel="noreferrer noopener">Ver en Mercado Libre</a>' if it.permalink else ""
+        origin = "Publicada por el sistema" if it.listing_id else "Creada a mano (adoptada)"
+        iid = e(it.item_id)
         cards.append(f"""<div class="card"><strong class="wrap">{e(it.title)}</strong>
-<div class="muted">{e(it.item_id)} · {origin} · {link}</div>{stats}
-<details><summary>Límites de precio y stock</summary>
-<form method="post" action="/monitoreo/{e(it.item_id)}/limites" class="row">{hidden(csrf)}
-<input name="minimo" inputmode="numeric" value="{round(it.price_floor) if it.price_floor else ''}" placeholder="mínimo" class="grow">
-<input name="maximo" inputmode="numeric" value="{round(it.price_ceiling) if it.price_ceiling else ''}" placeholder="máximo" class="grow">
-<button class="secondary">Guardar límites</button></form>
-<form method="post" action="/monitoreo/{e(it.item_id)}/stock" class="row">{hidden(csrf)}
-<input name="cantidad" inputmode="numeric" placeholder="unidades a sumar" class="grow">
-<input name="confirm" placeholder="escribí sumar" autocomplete="off" class="grow"><button class="secondary">Sumar stock</button></form>
+<p class="meta">{iid} · {origin}{" · " + link if link else ""}</p>{stats}
+<details class="section"><summary>Límites de precio y stock</summary>
+<form method="post" action="/monitoreo/{iid}/limites" class="form">{hidden(csrf)}
+<div class="cols"><div class="field"><label for="min-{iid}">Precio mínimo</label>
+<input id="min-{iid}" name="minimo" inputmode="numeric" value="{round(it.price_floor) if it.price_floor else ''}" placeholder="Sin mínimo"></div>
+<div class="field"><label for="max-{iid}">Precio máximo</label>
+<input id="max-{iid}" name="maximo" inputmode="numeric" value="{round(it.price_ceiling) if it.price_ceiling else ''}" placeholder="Sin máximo"></div></div>
+<div class="actions"><button class="secondary">Guardar límites</button></div></form>
+<form method="post" action="/monitoreo/{iid}/stock" class="form section">{hidden(csrf)}
+<div class="cols"><div class="field"><label for="qty-{iid}">Unidades a sumar</label>
+<input id="qty-{iid}" name="cantidad" inputmode="numeric" placeholder="Ej. 2"></div>
+<div class="field"><label for="ok-{iid}">Escribí sumar para confirmar</label>
+<input id="ok-{iid}" name="confirm" autocomplete="off"></div></div>
+<div class="actions"><button class="secondary">Sumar stock</button></div></form>
 </details></div>""")
     body = "".join(cards) or '<div class="card">No hay publicaciones en el monitoreo todavía.</div>'
     return head + alert_box + props + '<h2>Publicaciones</h2><div class="grid cards">' + body + "</div>"
@@ -652,9 +737,10 @@ def questions_page(title: str, item_id: str, questions: list[dict], csrf: str, d
         suggest = (f'<form method="post" action="/monitoreo/preguntas/{qid}/sugerir">{hidden(csrf, item=item_id)}'
                    f'<button class="secondary">{"Sugerir otra" if draft else "Sugerir respuesta con IA"} (≈ US$ {cost:.2f})</button></form>')
         cards.append(f"""<div class="card"><p><strong>Pregunta:</strong> {e(q.get("text"))}</p>{hint}
-<form method="post" action="/monitoreo/preguntas/{qid}/responder">{hidden(csrf, item=item_id)}
-<textarea name="text" style="min-height:110px" maxlength="2000" required>{e(value)}</textarea>
-<div class="row"><button>Enviar respuesta</button></div></form>{suggest}</div>""")
+<form id="r{qid}" method="post" action="/monitoreo/preguntas/{qid}/responder" class="form">{hidden(csrf, item=item_id)}
+<div class="field"><label for="ans{qid}">Tu respuesta</label>
+<textarea id="ans{qid}" name="text" style="min-height:110px" maxlength="2000" required>{e(value)}</textarea></div></form>
+<div class="actions" style="margin-top:16px"><button form="r{qid}">Enviar respuesta</button>{suggest}</div></div>""")
     warn = f'<div class="card bad">{e(error)}</div>' if error else ""
     return (f'<h1 class="wrap">Preguntas · {e(title)}</h1>{warn}'
             + ("".join(cards) or '<div class="card">No hay preguntas sin responder.</div>'))
@@ -732,17 +818,18 @@ def category_page(product: Product, current: list[str], options: list[dict], que
         for i, o in enumerate(options))
     choose = (f'<form method="post" action="/producto/{product.id}/categoria">{hidden(csrf)}'
               f'<fieldset class="options"><legend>{"Resultados" if query else "Sugeridas por Mercado Libre"}</legend>{rows}</fieldset>'
-              '<p><button>Usar esta categoría</button></p></form>') if options else \
+              '<div class="actions" style="margin-top:16px"><button>Usar esta categoría</button></div></form>') if options else \
         '<p class="muted">No hay categorías para mostrar: probá buscando con otras palabras.</p>'
     back_to_suggested = (f'<form method="post" action="/producto/{product.id}/categoria">{hidden(csrf, category_id="")}'
-                         '<button class="secondary">Volver a la sugerida por Mercado Libre</button></form>'
+                         '<button class="secondary">Volver a la sugerida por Mercado Libre</button></form>'.replace(
+                             "<form ", '<form style="margin-top:12px" ', 1)
                          if product.category_override else "")
     return f"""<div class="card" style="max-width:720px"><h1>Categoría</h1><p>#{product.id} {e(product_name(product))}</p>
 <p>Actual: <strong>{e(" > ".join(current) or "sin categoría")}</strong>{" (elegida por vos)" if product.category_override else ""}</p>
-<form method="get" action="/producto/{product.id}/categoria" class="row"><div class="grow">
-<label for="q">Buscar categoría</label><input id="q" name="q" value="{e(query)}" placeholder="ej. mesa de luz"></div>
-<div><label>&nbsp;</label><button class="secondary">Buscar</button></div></form>
-{choose}{back_to_suggested}
+<form method="get" action="/producto/{product.id}/categoria" class="search section"><div class="field">
+<label for="q">Buscar categoría</label><input id="q" name="q" value="{e(query)}" placeholder="Ej. mesa de luz"></div>
+<button class="secondary">Buscar</button></form>
+<div class="section">{choose}</div>{back_to_suggested}
 <p class="muted">Cambiarla es gratis: se vuelve a identificar en Mercado Libre y el precio se recalcula con la investigación que ya tenés
 (cambian la comisión y los datos que pide la categoría).</p>
 <p><a href="/producto/{product.id}">← Volver al producto</a></p></div>"""

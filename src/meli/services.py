@@ -208,13 +208,16 @@ def build_listing_service(services: Services, client: anthropic.Anthropic | None
     if client is not None or has_anthropic_credentials(settings):
         agent = ListingAgent(client or _anthropic_client(settings),
                              model=settings.listing_model or settings.vision_model, effort=settings.listing_effort)
-    return ListingService(
+    service = ListingService(
         services.sessions, ListingAPI(services.meli), agent, settings.products_dir,
         listing_type=settings.pricing_listing_type, warranty_type=settings.listing_warranty_type,
         warranty_time=settings.listing_warranty_time, local_pick_up=settings.listing_local_pick_up,
         sku_prefix=settings.listing_sku_prefix, min_attribute_confidence=settings.min_attribute_confidence,
         fees=build_fee_calculator(services),
     )
+    # Recién publicada: entra al monitoreo y se revisa ya (sin esperar la revisión de cada hora)
+    service.on_published = lambda item_id: build_monitor(services).follow(item_id)
+    return service
 
 
 def build_fee_calculator(services: Services) -> FeeCalculator:

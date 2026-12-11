@@ -265,3 +265,58 @@ def test_adopting_after_publishing_keeps_our_listings_as_ours(sessions):  # noqa
     with patch.object(MonitorService, "register_published", wraps=m.register_published) as reg:
         m.adopt_account_items()
     assert reg.called  # se registran las del sistema antes de adoptar las demás
+
+
+def test_paused_item_extras_do_not_stop_the_sale_check():
+    """Un ítem pausado después de venderse: Mercado Libre responde 400 en los datos que solo calcula para
+    activos. Eso no puede cortar la revisión (ni esconder la venta)."""
+    from meli.errors import MeliAPIError
+    from meli.monitor.api import _optional
+
+    def inactive():
+        raise MeliAPIError("GET", "/items/MLA1/price_to_win", 400, "bad_request",
+                           "Entity not calculated: Only status active is supported")
+
+    def broken():
+        raise MeliAPIError("GET", "/items/MLA1/price_to_win", 400, "bad_request", "invalid param")
+
+    assert _optional(inactive) is None
+    with pytest.raises(MeliAPIError):
+        _optional(broken)  # un 400 de otro tipo sigue siendo un error
+
+
+def test_price_changed_on_mercado_libre_moves_limits_and_never_proposes_going_back(sessions):  # noqa: F811
+    """El vendedor sube el precio desde Mercado Libre: la app lo toma, corre los límites y no propone volver."""
+    api = FakeMonitorAPI()
+    m = monitor(sessions, api)
+    m.adopt_account_items()
+    m.check_all()
+    api.price, api.reference = 200_000, 110_000  # cambio hecho en ML, y una referencia que antes daba propuesta
+    report = m.check_all()
+    with sessions() as s:
+        item = s.get(MonitoredItem, "MLA1")
+        assert (item.price_floor, item.price_ceiling) == (170_000, 230_000)
+        assert s.query(PriceProposal).count() == 0
+        assert any(a.kind == "limites" for a in s.query(MonitorAlert))
+    assert any("límites ajustados" in a for a in report.alerts)
+    api.price = 210_000  # dentro de los límites nuevos: no se vuelven a mover
+    m.check_all()
+    with sessions() as s:
+        assert s.get(MonitoredItem, "MLA1").price_floor == 170_000
+
+
+def test_new_publication_is_followed_right_away(sessions):  # noqa: F811
+    """Al publicar, la publicación entra al monitoreo y se revisa sin esperar la revisión de cada hora."""
+    from meli.orchestrator.listing import ListingService
+
+    service = ListingService.__new__(ListingService)
+    followed = []
+    service.on_published = followed.append
+    service._notify_published("MLA9")
+    assert followed == ["MLA9"]
+
+    def broken(item_id):
+        raise RuntimeError("sin red")
+
+    service.on_published = broken
+    service._notify_published("MLA9")  # nunca hace fallar una publicación que ya salió

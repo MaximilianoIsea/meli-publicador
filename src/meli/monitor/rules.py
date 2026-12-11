@@ -59,6 +59,18 @@ class ProposalSpec:
     within_limits: bool
 
 
+# Motivo de la pausa o del aviso, como lo informa Mercado Libre (sub_status del ítem)
+SUB_STATUS_TEXT = {"out_of_stock": "sin stock", "warning": "con advertencias de Mercado Libre",
+                   "waiting_for_patch": "esperando una corrección", "picture_download_pending": "procesando las fotos",
+                   "suspended": "suspendida", "freezed": "congelada", "held": "retenida", "deleted": "eliminada",
+                   "expired": "vencida", "banned": "dada de baja por Mercado Libre"}
+
+def translate_alert(message: str) -> str:
+    """Alertas guardadas antes de traducir los motivos de Mercado Libre (ej. "(out_of_stock)")."""
+    for code, text in SUB_STATUS_TEXT.items():
+        message = message.replace(f"({code})", f"({text})").replace(f", {code}", f", {text}")
+    return message
+
 def evaluate(prev: Snap | None, cur: Snap, *, floor: float | None, ceiling: float | None, alert_pct: float,
              age_days: float, no_visits_days: int) -> tuple[list[AlertSpec], ProposalSpec | None]:
     alerts: list[AlertSpec] = []
@@ -68,7 +80,7 @@ def evaluate(prev: Snap | None, cur: Snap, *, floor: float | None, ceiling: floa
     if status_changed and cur.status == "active" and not new_sub:
         alerts.append(AlertSpec("estado", INFO, "La publicación volvió a estar activa."))
     elif (prev is None and (cur.status != "active" or cur.sub_status)) or (prev is not None and (status_changed or new_sub)):
-        detail = f" ({', '.join(cur.sub_status)})" if cur.sub_status else ""
+        detail = f" ({', '.join(SUB_STATUS_TEXT.get(s, s) for s in cur.sub_status)})" if cur.sub_status else ""
         severity = URGENT if cur.status in ("under_review", "inactive") or "warning" in cur.sub_status else WARN
         alerts.append(AlertSpec("estado", severity, f"La publicación está {STATUS_TEXT.get(cur.status, cur.status)}{detail}.",
                                 {"status": cur.status, "sub_status": cur.sub_status}))

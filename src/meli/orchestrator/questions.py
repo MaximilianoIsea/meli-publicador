@@ -139,7 +139,9 @@ def build_questions(product: Product, result: VisionResult, ident: CatalogIdenti
             help="Suele estar en el dorso o la base de la caja (ej. Hasbro, Diamond Select). Mejora la búsqueda en el catálogo.",
         ))
 
-    if result.unbranded and "material" not in done:
+    # Si la categoría ya pide el material como atributo, esa pregunta alcanza (no se pregunta dos veces)
+    asked_by_category = any("material" in normalize_key(a["name"]) for a in (ident.missing_required if ident else []))
+    if result.unbranded and "material" not in done and not asked_by_category:
         questions.append(Question("material", "Material", IMPROVES, help="Sirve para buscar artículos parecidos."))
 
     for attr in (ident.missing_required if ident else []):

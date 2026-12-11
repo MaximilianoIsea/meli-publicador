@@ -343,3 +343,14 @@ def test_barcode_photo_is_never_the_cover(sessions, root):  # noqa: F811
         product = s.get(Product, pid)
         pictures = svc._pictures(product, {"settings": {}})
         assert pictures[0].filename != "z_codigo.jpg" and pictures[-1].filename == "z_codigo.jpg"
+
+
+def test_mercado_libre_causes_are_explained_in_spanish():
+    from meli.listing.causes import explain_cause
+
+    msg = ("The attributes [MODEL] are required for category MLA4764 and channel marketplace. Check the attribute "
+           "is present in the attributes list or in all variation's attributes_combination or attributes.")
+    assert explain_cause(msg).startswith("Falta el dato Modelo, que la categoría exige")
+    assert "Color" in explain_cause("The attributes [MODEL, COLOR] are required for category X", {"COLOR": "Color"})
+    assert "envío gratis" in explain_cause("Free shipping costs exceeds sale")
+    assert explain_cause("Algo nuevo") == "Mercado Libre: Algo nuevo"

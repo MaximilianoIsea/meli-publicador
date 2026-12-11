@@ -23,11 +23,17 @@ from meli.meli_api.client import MeliClient
 
 
 def _optional(call):
-    """404 = el dato no existe para este ítem (sin referencia, sin automatización): no es un error."""
+    """Datos extra del ítem: si no existen no es un error.
+
+    404 = no existe para este ítem (sin referencia, sin automatización). 400 "Only status active is
+    supported" / "not calculated" = el ítem está pausado o cerrado (por ejemplo, después de venderse):
+    ese dato solo se calcula para publicaciones activas, y no tiene que cortar la revisión de la venta.
+    """
     try:
         return call()
     except MeliAPIError as exc:
-        if exc.status_code == 404:
+        text = f"{exc.error or ''} {exc.message or ''}".lower()
+        if exc.status_code == 404 or (exc.status_code == 400 and ("status active" in text or "not calculated" in text)):
             return None
         raise
 

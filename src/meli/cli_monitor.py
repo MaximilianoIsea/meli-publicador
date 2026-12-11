@@ -1,6 +1,8 @@
 """Comandos de la Fase 6: monitoreo de publicaciones."""
 
 import typer
+
+from meli.monitor.rules import translate_alert
 from sqlalchemy import select
 
 from meli.cli_products import _linked_services, _settings
@@ -37,7 +39,7 @@ def _print_status(services) -> None:
             typer.echo("\nAlertas nuevas:")
             for a in alerts:
                 title = session.get(MonitoredItem, a.item_id).title[:30]
-                typer.secho(f"  [{a.severity}] {title}: {a.message}", fg=SEVERITY_COLOR.get(a.severity, "white"))
+                typer.secho(f"  [{a.severity}] {title}: {translate_alert(a.message)}", fg=SEVERITY_COLOR.get(a.severity, "white"))
         pending = session.scalars(select(PriceProposal).where(PriceProposal.status == ProposalStatus.PENDING)).all()
         if pending:
             typer.echo(f"\n{len(pending)} propuesta(s) de precio esperando tu aprobación: ./meli monitor precios")

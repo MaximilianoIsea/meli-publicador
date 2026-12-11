@@ -12,6 +12,7 @@ Flujo (nada se publica sin aprobación humana, AUTO_PUBLISH=false):
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from meli.db.models import (
 from meli.errors import MeliAPIError
 from meli.listing.agent import ListingAgent
 from meli.listing.api import PICTURES_REQUIRED, ListingAPI
+from meli.listing.causes import explain_cause
 from meli.listing.payload import GTIN_HELP, ListingInput, build_listing
 from meli.listing.pictures import prepare_for_upload
 from meli.listing.quality import estimate as quality_estimate
@@ -145,6 +147,8 @@ class ListingService:
         self._fees = fees
         self._categories: dict[str, tuple[dict, list[dict]]] = {}
         self.origin = "terminal"  # la web lo cambia a "web" (auditoría)
+        # Al publicar: la publicación entra al monitoreo y se revisa (lo conecta services.build_listing_service)
+        self.on_published: Callable[[str], None] | None = None
 
     # --- qué falta preparar ----------------------------------------------
     def pending_ids(self) -> list[int]:
@@ -393,7 +397,8 @@ class ListingService:
             code = cause.get("code", "")
             if code in _IGNORED_CAUSES or (code == PICTURES_REQUIRED and not has_pictures):
                 continue
-            message = GTIN_HELP if "[GTIN]" in cause.get("message", "") else f"Mercado Libre: {cause.get('message', code)}"
+            names = {a["id"]: a.get("name", a["id"]) for a in category_attrs or []}
+            message = GTIN_HELP if "[GTIN]" in cause.get("message", "") else explain_cause(cause.get("message", code), names)
             (blocking if cause.get("type") == "error" else warnings).append(message)
 
         listing.payload, listing.blocking, listing.warnings = built.payload, blocking, warnings
@@ -476,7 +481,17 @@ class ListingService:
         with self._sessions.begin() as session:
             listing = session.get(Listing, listing_id)
             listing.description_uploaded, listing.last_error = uploaded, error
+        self._notify_published(item_id)
         return PublishReport(listing_id, ListingStatus.PUBLISHED, item_id, permalink, message)
+
+    def _notify_published(self, item_id: str) -> None:
+        """Nunca hace fallar una publicación que ya salió: si el monitoreo no puede, la toma la próxima revisión."""
+        if self.on_published is None:
+            return
+        try:
+            self.on_published(item_id)
+        except Exception:  # noqa: BLE001
+            log.warning("follow_after_publish_failed", extra={"item_id": item_id}, exc_info=True)
 
     def _back_to_draft(self, listing_id: int, error: str) -> None:
         with self._sessions.begin() as session:

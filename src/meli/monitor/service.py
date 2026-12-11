@@ -78,6 +78,11 @@ class MonitorService:
                 added += 1
         return added
 
+    def follow(self, item_id: str) -> None:
+        """Recién publicada por el sistema: entra al monitoreo y queda revisada (precio, estado, calidad)."""
+        self.register_published()
+        self.check(item_id)
+
     def adopt_account_items(self) -> list[str]:
         """Suma al monitoreo las publicaciones activas que ya tenías en la cuenta (creadas a mano)."""
         self.register_published()  # primero las del sistema: si no, se adoptarían como "creadas a mano"
@@ -169,6 +174,27 @@ class MonitorService:
             for a in alerts:
                 session.add(MonitorAlert(item_id=item_id, kind=a.kind, severity=a.severity, message=a.message, data=a.data))
                 report.alerts.append(f"{monitored.title}: {a.message}")
+            # El precio de Mercado Libre manda: si lo cambiaste allá, la app se actualiza
+            own_price = snap.regular_price or snap.price  # sin la promoción: tu precio de lista
+            if monitored.listing_id and own_price:
+                listing = session.get(Listing, monitored.listing_id)
+                if listing is not None and listing.price != own_price:
+                    listing.price = own_price
+            outside = own_price and ((monitored.price_floor and own_price < monitored.price_floor)
+                                     or (monitored.price_ceiling and own_price > monitored.price_ceiling))
+            if outside:
+                # Lo cambiaste fuera de la app: los límites se corren a tu precio nuevo, así ninguna propuesta
+                # te lo vuelve a llevar al rango viejo
+                cost = None
+                if monitored.listing_id and (listing := session.get(Listing, monitored.listing_id)) is not None:
+                    cost = (session.get(Product, listing.product_id).seller_notes or {}).get("cost")
+                old = (monitored.price_floor, monitored.price_ceiling)
+                monitored.price_floor, monitored.price_ceiling = self._default_limits(own_price, cost)
+                session.add(MonitorAlert(item_id=item_id, kind="limites", severity="info", data={"antes": old, "precio": own_price},
+                                         message=(f"El precio cambió a {ars(own_price)} fuera de tus límites: se ajustaron a "
+                                                  f"{ars(monitored.price_floor)} – {ars(monitored.price_ceiling)}.")))
+                report.alerts.append(f"{monitored.title}: límites ajustados al precio nuevo ({ars(own_price)}).")
+                proposal = None  # calculada con los límites viejos
             if previous is None and monitored.quality_estimate is not None and snap.quality_score is not None:
                 # Calibración de la estimación de la Fase 5 con el puntaje real de Mercado Libre
                 session.add(MonitorAlert(item_id=item_id, kind="calidad", severity="info", data={
