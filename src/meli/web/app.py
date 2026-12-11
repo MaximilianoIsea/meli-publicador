@@ -78,7 +78,8 @@ _TEXT_USAGE = Usage(input_tokens=2500, output_tokens=800)
 def create_app(services: Services | None = None, login_secret: str | None = None,
                listing_factory=None, workflow_factory=None, fee_factory=None, catalog_factory=None,
                queue_factory=None, monitor_factory=None, organizer_factory=None, answers_factory=None,
-               start_worker: bool | None = None) -> FastAPI:
+               start_worker: bool | None = None, demo_reset=None) -> FastAPI:
+    """demo_reset: solo en `meli demo`. Función que vuelve la demo a cero; habilita /demo/reiniciar."""
     secret = login_secret or os.environ.get(LOGIN_SECRET_ENV) or secrets.token_urlsafe(24)
 
     @asynccontextmanager
@@ -235,6 +236,23 @@ def create_app(services: Services | None = None, login_secret: str | None = None
         return {"linked": True, "user_id": tokens.user_id, "expires_at": tokens.expires_at.isoformat()}
 
     # --- acceso al panel -------------------------------------------------------
+    if demo_reset is not None:
+        @app.get("/demo/reiniciar", response_class=HTMLResponse)
+        def demo_reset_page(request: Request):
+            return render("Reiniciar demo", f"""<div class="card" style="max-width:560px"><h1>Reiniciar la demo</h1>
+<p>Vuelve todo al principio: fotos de ejemplo, sin productos analizados ni publicaciones. Lo que hiciste se borra
+(también para otras personas que la estén probando en este momento).</p>
+<form method="post" action="/demo/reiniciar">{pages.hidden(csrf(request))}<div class="actions">
+<button>Reiniciar la demo</button><a class="btn secondary" href="/">Cancelar</a></div></form></div>""")
+
+        @app.post("/demo/reiniciar", response_class=HTMLResponse)
+        async def demo_reset_run(request: Request):
+            await form(request)
+            problem = demo_reset()
+            if problem:
+                return render("Reiniciar demo", f'<div class="card warn">{escape(problem)}</div><p><a href="/">Volver</a></p>', 409)
+            return RedirectResponse("/", status_code=303)
+
     @app.get("/entrar", response_class=HTMLResponse)
     def enter_page(request: Request):
         return HTMLResponse(pages.login(auth(request).has_pin()))

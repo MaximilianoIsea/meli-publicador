@@ -71,8 +71,18 @@ def seed(root: Path) -> None:
             os.utime(f, (old, old))
 
 
-def build(reset: bool = False, base: Path = DEMO_DIR):
-    """Devuelve (app, link secreto, settings, mercado simulado) de la demo, lista para uvicorn."""
+PUBLIC_BANNER = ("DEMO PÚBLICA: Mercado Libre y Claude están simulados con datos de ejemplo. Nada se publica de verdad "
+                 "y no se gasta nada. Es compartida: otras personas pueden estar probándola a la vez. PIN: 123456.")
+RESET_LINK = ' <a href="/demo/reiniciar">Reiniciar la demo</a>'
+
+
+def build(reset: bool = False, base: Path = DEMO_DIR, public: bool = False):
+    """Devuelve (app, link secreto, settings, mercado simulado) de la demo, lista para uvicorn.
+
+    public=True (deploy en la nube): siempre arranca de cero y avisa que la demo es compartida.
+    Solo arma servicios simulados: no lee .env ni tiene credenciales reales, así que no hay forma de
+    llegar a una cuenta de Mercado Libre ni de gastar en Claude.
+    """
     from meli.db.session import init_db
     from meli.meli_api.tokens import TokenStore
     from meli.services import build_services
@@ -80,7 +90,7 @@ def build(reset: bool = False, base: Path = DEMO_DIR):
     from meli.web.app import create_app
     from meli.web.auth import PanelAuth
 
-    if reset and base.exists():
+    if (reset or public) and base.exists():
         shutil.rmtree(base)
     first_time = not base.exists()
     base.mkdir(parents=True, exist_ok=True)
@@ -100,12 +110,39 @@ def build(reset: bool = False, base: Path = DEMO_DIR):
     services_module.ANTHROPIC_CLIENT_OVERRIDE = fake_claude.client
     services = build_services(settings, http=httpx.Client(transport=httpx.MockTransport(market.handler)))
     init_db(services.engine)
-    if services.tokens.current() is None:
+    def demo_user() -> None:
         TokenStore(services.sessions, TokenCipher(settings.token_encryption_key.get_secret_value())).save(TokenSet(
             access_token="APP_USR-demo", refresh_token="TG-demo", expires_at=datetime.now(UTC) + timedelta(days=3650),
             user_id=USER_ID, scope="offline_access read write"))
-    PanelAuth(services.sessions).set_pin("123456")
-    pages.BANNER = BANNER
+        PanelAuth(services.sessions).set_pin("123456")
+
+    if services.tokens.current() is None:
+        demo_user()
+    else:
+        PanelAuth(services.sessions).set_pin("123456")
+
+    def reset_demo() -> str | None:
+        """Todo al principio: base vacía, fotos de ejemplo y Mercado Libre simulado sin publicaciones nuevas."""
+        from sqlalchemy import select
+
+        from meli.db.models import Base, Job, JobStatus
+
+        with services.sessions() as session:
+            busy = session.scalars(select(Job).where(Job.status.in_([JobStatus.RUNNING, JobStatus.PENDING]))).first()
+        if busy is not None:
+            return "Hay una tarea corriendo: esperá a que termine (mirala en Tareas) y volvé a intentar."
+        # Se conservan las sesiones del panel y el PIN: quien la reinicia sigue adentro
+        keep = {"web_sessions", "web_settings"}
+        Base.metadata.drop_all(services.engine, tables=[t for t in Base.metadata.sorted_tables if t.name not in keep])
+        init_db(services.engine)
+        shutil.rmtree(settings.products_dir, ignore_errors=True)
+        seed(settings.products_dir)
+        market.__init__()
+        demo_user()
+        return None
+
+    pages.BANNER = PUBLIC_BANNER if public else BANNER
+    pages.BANNER_EXTRA = RESET_LINK
     secret = "demo"
-    app = create_app(services, login_secret=secret, start_worker=True)
+    app = create_app(services, login_secret=secret, start_worker=True, demo_reset=reset_demo)
     return app, secret, settings, market

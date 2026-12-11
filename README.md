@@ -53,6 +53,19 @@ Levanta el sistema completo con **Mercado Libre y Claude simulados**, en una car
 - **Qué no toca:** tu `.env`, tu base, tus fotos ni tu cuenta, y no gasta nada (los costos que
   muestra son de ejemplo).
 
+### Demo online (para probar sin instalar nada)
+
+La misma demo puede correr en la nube para pruebas exploratorias: datos de ejemplo, Mercado Libre y
+Claude simulados, sin claves ni costo. Entrás con el link `…/?k=demo` o con el PIN `123456`.
+- **Es compartida:** otras personas pueden estar probándola a la vez. "Reiniciar la demo" (en el aviso
+  de arriba) la vuelve al principio para todos.
+- **En Render (gratis):** cada vez que se "despierta" después de un rato sin uso arranca de cero; la
+  primera carga tarda unos 30 a 60 segundos.
+- **Deploy:** en [render.com](https://render.com) → New → Blueprint → elegí este repo. Usa `render.yaml`
+  y el `Dockerfile`, que solo levantan `meli demo --publica`: la imagen no incluye `.env`, `data/` ni
+  `productos/` (ver `.dockerignore`), así que no hay forma de llegar a una cuenta real.
+- **Localmente con Docker:** `docker build -t meli-demo . && docker run -p 8010:8010 meli-demo`.
+
 ## Inicio rápido
 
 1. Creá una aplicación en <https://developers.mercadolibre.com.ar/devcenter>

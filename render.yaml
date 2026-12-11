@@ -1,0 +1,10 @@
+# Render: demo pública (gratis). Conectá el repo en render.com → New → Blueprint, y listo.
+# No necesita variables de entorno ni secretos: todo está simulado.
+services:
+  - type: web
+    name: meli-publicador-demo
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /health

@@ -1,0 +1,14 @@
+# Nunca a la imagen: credenciales, base, fotos reales, entornos y archivos de desarrollo
+.env
+.env.*
+data/
+productos/
+.venv/
+.git/
+.github/
+.pytest_cache/
+**/__pycache__/
+*.pyc
+docs/
+tests/
+scripts/

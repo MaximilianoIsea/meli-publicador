@@ -183,10 +183,11 @@ def chip(text: str, cls: str = "") -> str:
 
 
 BANNER = ""  # solo en `meli demo`
+BANNER_EXTRA = ""  # HTML fijo (no viene del usuario) que acompaña al aviso de la demo, ej. el link para reiniciarla
 
 
 def layout(title: str, body: str, flash: str = "", nav: bool = True, scripts: tuple[str, ...] = ()) -> str:
-    message = (f'<div class="card notice">{e(BANNER)}</div>' if BANNER else "") + (
+    message = (f'<div class="card notice">{e(BANNER)}{BANNER_EXTRA}</div>' if BANNER else "") + (
         f'<div class="card flash">{flash}</div>' if flash else "")
     links = ('<a href="/">Productos</a><a href="/dashboard">Dashboard</a><a href="/agregar">Agregar</a><a href="/borradores">Borradores</a>'
              '<a href="/publicadas">Publicadas</a><a href="/monitoreo">Monitoreo</a><a href="/tareas">Tareas</a><a href="/costos">Costos</a>') if nav else ""

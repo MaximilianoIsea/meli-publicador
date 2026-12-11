@@ -232,20 +232,24 @@ def create_test_user() -> None:
 
 @app.command()
 def demo(
-    puerto: int = typer.Option(8010, help="Puerto local del panel de la demo."),
+    puerto: int = typer.Option(8010, help="Puerto del panel de la demo."),
     reiniciar: bool = typer.Option(False, "--reiniciar", help="Borra la demo anterior y empieza de cero."),
+    host: str = typer.Option("127.0.0.1", help="Interfaz: 0.0.0.0 para atender desde afuera (deploy en la nube)."),
+    publica: bool = typer.Option(False, "--publica", help="Demo en la nube: arranca de cero y avisa que es compartida."),
 ) -> None:
     """Prueba todo el sistema con Mercado Libre y Claude simulados: no usa tu cuenta, tus datos ni gasta."""
     import uvicorn
 
     from meli.demo.setup import DEMO_DIR, build
 
-    app, secret, _, _ = build(reset=reiniciar)
+    app, secret, _, _ = build(reset=reiniciar, public=publica)
     typer.secho("DEMO: Mercado Libre y Claude están simulados. Nada se publica de verdad y no se gasta nada.", fg="yellow")
     typer.echo(f"Datos de la demo en {DEMO_DIR}/ (tu configuración, tu base y tus fotos no se tocan).")
-    typer.echo(f"Abrí: http://127.0.0.1:{puerto}/?k={secret}   (o entrá con el PIN 123456)")
-    typer.echo("Para empezar de cero: ./meli demo --reiniciar. Ctrl+C para salir.")
-    uvicorn.run(app, host="127.0.0.1", port=puerto, log_level="warning")
+    typer.echo(f"Abrí: http://{'127.0.0.1' if host == '0.0.0.0' else host}:{puerto}/?k={secret}   (o entrá con el PIN 123456)")
+    typer.echo("Para empezar de cero: ./meli demo --reiniciar (o \"Reiniciar la demo\" en el panel). Ctrl+C para salir.")
+    # Detrás del proxy de la nube (HTTPS): respeta el esquema original para que la cookie salga "secure"
+    uvicorn.run(app, host=host, port=puerto, log_level="warning", proxy_headers=publica,
+                forwarded_allow_ips="*" if publica else None)
 
 
 @app.command()
