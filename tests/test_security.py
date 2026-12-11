@@ -37,12 +37,12 @@ def test_tokenset_repr_hides_secrets(linked):
         "Authorization: Bearer APP_USR-12345678-031820-X-12345678",
         '{"access_token": "abc123", "refresh_token": "TG-5b9032b4"}',
         "client_secret=s3cr3t&code=TG-xyz",
-        "password: qatest328",
+        "password: clave-de-ejemplo-123",
     ],
 )
 def test_redact_removes_secrets(raw):
     out = redact(raw)
-    for secret in ("12345678-031820", "abc123", "5b9032b4", "s3cr3t", "TG-xyz", "qatest328"):
+    for secret in ("12345678-031820", "abc123", "5b9032b4", "s3cr3t", "TG-xyz", "clave-de-ejemplo-123"):
         assert secret not in out
 
 

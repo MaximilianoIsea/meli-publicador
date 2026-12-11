@@ -551,3 +551,7 @@ No necesita secretos. Si llega un commit nuevo a la misma rama, la corrida anter
 agente de IA y reconstruir este sistema desde cero, incluidos los agentes con sus prompts
 exactos. `tests/test_docs.py` verifica que los prompts documentados sean los mismos que usa
 el código: si cambiás uno, el test te avisa que actualices la documentación.
+
+## Licencia
+
+[MIT](LICENSE).
